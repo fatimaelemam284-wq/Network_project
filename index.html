@@ -1,0 +1,7 @@
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<input id="m"><button onclick="s()">Send</button><ul id="l"></ul>
+<script>
+const ws = new WebSocket("ws://" + location.host + "/chat");
+ws.onmessage = e => { const li = document.createElement("li"); li.textContent = e.data; l.appendChild(li); };
+function s() { ws.send(m.value); m.value = ""; }
+</script>
