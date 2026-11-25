@@ -83,3 +83,13 @@ function fmt(ts) {
   document.getElementById("dot").className = online ? "on" : "";
   document.getElementById("status").textContent = online ? "Online" : "Reconnecting...";
 }
+
+ function addChat(name) {
+  if (chats[name]) return chats[name];
+  const c = {name: name, msgs: [], seen: new Set(), last: 0, unread: 0, ws: null, pending: new Map()};
+  chats[name] = c;
+  connect(c);
+  saveChats();
+  renderList();
+  return c;
+}
