@@ -23,8 +23,8 @@
   #chat { height: 100dvh; flex-direction: column; }
   #bar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; background: #128c7e; color: #fff; font-weight: bold; }
   #back { background: transparent; padding: 8px 12px 8px 0; font-size: 22px; }
-  #dot { width: 10px; height: 10px; border-radius: 50%; background: #f5a623; }   /* amber = offline */
-  #dot.on { background: #2ecc71; }                                              /* green = online */
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #f5a623; } 
+  #dot.on { background: #2ecc71; }
   #status { margin-left: auto; font-weight: normal; font-size: 13px; }
 
   #l { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
@@ -32,8 +32,17 @@
   #l li.mine { align-self: flex-end; background: #dcf8c6; }
   #l .who { font-size: 12px; font-weight: bold; color: #128c7e; }
   #l .time { font-size: 11px; color: #888; text-align: right; }
-  #l li.pending { opacity: 0.5; }                                               /* dimmed until the server confirms */
+  #l li.pending { opacity: 0.5; }                                              
 
   #send { display: flex; gap: 8px; padding: 8px; background: #f0f0f0; }
   #m { flex: 1; padding: 12px; border: 1px solid #ccc; border-radius: 20px; }
 </style>
+
+<div id="login">
+  <h2>Chat</h2>
+  <input id="u" placeholder="Username">
+  <input id="p" type="password" placeholder="Password">
+  <button onclick="auth('login')">Sign in</button>
+  <button onclick="auth('register')">Create account</button>
+  <p id="err"></p>
+</div>
