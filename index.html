@@ -93,3 +93,7 @@ function fmt(ts) {
   renderList();
   return c;
 }
+
+ function saveChats() {
+  try { localStorage.setItem("rooms:" + me, JSON.stringify(Object.keys(chats))); } catch (e) {}
+}
