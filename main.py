@@ -4,7 +4,7 @@ from fastapi.responses import HTMLResponse
 import db
 
 app = FastAPI()
-clients = []
+clients = {}
 
 @app.get("/")
 def home():
@@ -19,18 +19,19 @@ def login(u: str, p: str):
     return {"ok": db.login(u, p)}
 
 @app.websocket("/chat")
-async def chat(ws: WebSocket, since: int = 0):
+async def chat(ws: WebSocket, room: str = "general", since: int = 0):
     await ws.accept()
-    for m in db.history("general", since):
+    for m in db.history(room, since):
         await ws.send_text(json.dumps(m))
-    clients.append(ws)
+    clients.setdefault(room, []).append(ws)
     try:
         while True:
             m = json.loads(await ws.receive_text())
             m["id"] = m.get("id") or str(uuid.uuid4())
             m["ts"] = int(time.time())
+            m["room"] = room
             if db.save(m):
-                for c in clients:
+                for c in clients[room]:
                     await c.send_text(json.dumps(m))
     except WebSocketDisconnect:
-        clients.remove(ws)
+        clients[room].remove(ws)

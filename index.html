@@ -2,10 +2,12 @@
 <input id="m"><button onclick="s()">Send</button><ul id="l"></ul>
 <script>
 const me = prompt("Username");
+const room = prompt("Room name (e.g. general)") || "general";
+document.title = room;
 const seen = new Set();
 let last = 0, ws;
 function connect() {
-  ws = new WebSocket("ws://" + location.host + "/chat?since=" + last);
+  ws = new WebSocket("ws://" + location.host + "/chat?room=" + encodeURIComponent(room) + "&since=" + last);
   ws.onmessage = e => {
     const d = JSON.parse(e.data);
     if (seen.has(d.id)) return;
@@ -15,5 +17,5 @@ function connect() {
   ws.onclose = () => setTimeout(connect, 1000);
 }
 connect();
-function s() { ws.send(JSON.stringify({type:"msg", from:me, room:"general", text:m.value})); m.value = ""; }
+function s() { ws.send(JSON.stringify({type:"msg", from:me, text:m.value})); m.value = ""; }
 </script>
