@@ -123,3 +123,19 @@ function connect(c) {
   };
 }
 
+function drawBubble(d, pending) {
+  const li = document.createElement("li");
+  li.dataset.id = d.id;
+  if (d.from === me) li.className = "mine";
+  if (pending) li.classList.add("pending");
+  const who = document.createElement("div");
+  who.className = "who"; who.textContent = d.from;
+  const txt = document.createElement("div");
+  txt.textContent = d.text;
+  const time = document.createElement("div");
+  time.className = "time"; time.textContent = fmt(d.ts);
+  if (d.from !== me) li.appendChild(who);
+  li.appendChild(txt); li.appendChild(time);
+  l.appendChild(li);
+  l.scrollTop = l.scrollHeight;
+}
