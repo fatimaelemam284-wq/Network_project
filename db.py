@@ -29,6 +29,18 @@ def history(room, since=0):
                        (room, since)).fetchall()
     return [{"id": r[0], "from": r[1], "room": r[2], "text": r[3], "ts": r[4]} for r in rows]
 
+def rooms_for(u):
+    """Return every DM or group room that this user belongs to."""
+    rows = con.execute("SELECT DISTINCT room FROM messages").fetchall()
+    out = []
+    for (r,) in rows:
+        p = r.split(":")
+        if r.startswith("dm:") and u in p[1:3]:
+            out.append(r)
+        elif r.startswith("grp:") and u in p[-1].split(","):
+            out.append(r)
+    return out
+
 if __name__ == "__main__":
     print(register("ali", "123"), register("ali", "123"))
     m = {"id": "1", "from": "ali", "room": "general", "text": "hi", "ts": 1}
