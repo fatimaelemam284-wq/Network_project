@@ -66,3 +66,15 @@
 
 <script>
 let me;
+
+const chats = {};
+let current = null;        
+
+ function newId() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
+}
+
+function fmt(ts) {
+  return new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+}
