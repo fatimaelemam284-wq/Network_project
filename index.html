@@ -139,3 +139,27 @@ function drawBubble(d, pending) {
   l.appendChild(li);
   l.scrollTop = l.scrollHeight;
 }
+
+function renderList() {
+  const ul = document.getElementById("rooms");
+  ul.innerHTML = "";
+  Object.values(chats).forEach(c => {
+    const li = document.createElement("li");
+    li.onclick = () => openChat(c.name);
+    const box = document.createElement("div");
+    const name = document.createElement("div");
+    name.className = "name"; name.textContent = label(c.name);
+    const prev = document.createElement("div");
+    prev.className = "preview";
+    const lastMsg = c.msgs[c.msgs.length - 1];
+    prev.textContent = lastMsg ? lastMsg.from + ": " + lastMsg.text : "No messages yet";
+    box.appendChild(name); box.appendChild(prev);
+    li.appendChild(box);
+    if (c.unread > 0) {
+      const b = document.createElement("span");
+      b.className = "badge"; b.textContent = c.unread;
+      li.appendChild(b);
+    }
+    ul.appendChild(li);
+  });
+}
