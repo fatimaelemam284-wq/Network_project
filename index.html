@@ -78,3 +78,8 @@ let current = null;
 function fmt(ts) {
   return new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
 }
+
+ function setStatus(online) {
+  document.getElementById("dot").className = online ? "on" : "";
+  document.getElementById("status").textContent = online ? "Online" : "Reconnecting...";
+}
