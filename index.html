@@ -1,1 +1,39 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
+
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; font-family: -apple-system, Helvetica, Arial, sans-serif; background: #ece5dd; }
+  input, button { font-size: 16px; }
+  button { padding: 12px 16px; border: 0; border-radius: 8px; background: #128c7e; color: #fff; cursor: pointer; }
+
+  #login { max-width: 360px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+  #login h2 { text-align: center; color: #128c7e; }
+  #login input { padding: 12px; border: 1px solid #ccc; border-radius: 8px; }
+  #err { color: #c0392b; min-height: 1.2em; margin: 0; }
+
+  #home { height: 100dvh; flex-direction: column; }
+  #homebar { padding: 14px 16px; background: #128c7e; color: #fff; font-weight: bold; display: flex; align-items: center; }
+  #homebar button { margin-left: auto; background: #0e6b60; padding: 8px 12px; }
+  #rooms { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 0; background: #fff; }
+  #rooms li { display: flex; align-items: center; gap: 10px; padding: 16px; border-bottom: 1px solid #eee; cursor: pointer; min-height: 60px; }
+  #rooms .name { font-weight: bold; }
+  #rooms .preview { font-size: 13px; color: #888; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60vw; }
+  #rooms .badge { margin-left: auto; background: #25d366; color: #fff; border-radius: 12px; min-width: 24px; padding: 2px 8px; text-align: center; font-size: 13px; }
+
+  #chat { height: 100dvh; flex-direction: column; }
+  #bar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; background: #128c7e; color: #fff; font-weight: bold; }
+  #back { background: transparent; padding: 8px 12px 8px 0; font-size: 22px; }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #f5a623; }   /* amber = offline */
+  #dot.on { background: #2ecc71; }                                              /* green = online */
+  #status { margin-left: auto; font-weight: normal; font-size: 13px; }
+
+  #l { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+  #l li { max-width: 78%; padding: 8px 10px; border-radius: 10px; background: #fff; align-self: flex-start; word-wrap: break-word; }
+  #l li.mine { align-self: flex-end; background: #dcf8c6; }
+  #l .who { font-size: 12px; font-weight: bold; color: #128c7e; }
+  #l .time { font-size: 11px; color: #888; text-align: right; }
+  #l li.pending { opacity: 0.5; }                                               /* dimmed until the server confirms */
+
+  #send { display: flex; gap: 8px; padding: 8px; background: #f0f0f0; }
+  #m { flex: 1; padding: 12px; border: 1px solid #ccc; border-radius: 20px; }
+</style>
