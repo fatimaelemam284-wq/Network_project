@@ -72,9 +72,15 @@ async def chat(ws: WebSocket, room: str = "general", since: int = 0,
             m["ts"] = int(time.time())                       # TEAMMATE
             m["room"] = room                                 # TEAMMATE
             m["from"] = user or m.get("from", "anonymous")   # NEW: server sets sender
-            if db.save(m):                                   # TEAMMATE
-                await broadcast(room, m)                     # CHANGED: safe send
-    except WebSocketDisconnect:                  # TEAMMATE
-        pass                                     # CHANGED
+            if db.save(m):
+                for c in list(clients[room]):
+                    try:
+                        await c.send_text(json.dumps(m))
+                    except Exception:
+                        if c in clients[room]:
+                            clients[room].remove(c)
+    except WebSocketDisconnect:
+        if ws in clients.get(room, []):
+            clients[room].remove(ws)                                  # CHANGED
     finally:                                     # NEW: runs on every exit
         remove_client(room, ws)
