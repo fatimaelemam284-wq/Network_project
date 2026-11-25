@@ -51,3 +51,18 @@
   <div id="homebar"><span id="who2"></span><button onclick="newChat()">+ New chat</button></div>
   <ul id="rooms"></ul>
 </div>
+
+<div id="chat" style="display:none">
+  <div id="bar">
+    <button id="back" onclick="showHome()">‹</button>
+    <span id="dot"></span><span id="title"></span><span id="status">Connecting...</span>
+  </div>
+  <ul id="l"></ul>
+  <div id="send">
+    <input id="m" placeholder="Type a message">
+    <button onclick="s()">Send</button>
+  </div>
+</div>
+
+<script>
+let me;
