@@ -19,8 +19,10 @@ def login(u: str, p: str):
     return {"ok": db.login(u, p)}
 
 @app.websocket("/chat")
-async def chat(ws: WebSocket):
+async def chat(ws: WebSocket, since: int = 0):
     await ws.accept()
+    for m in db.history("general", since):
+        await ws.send_text(json.dumps(m))
     clients.append(ws)
     try:
         while True:

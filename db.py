@@ -25,7 +25,7 @@ def save(m):
     return cur.rowcount == 1
 
 def history(room, since=0):
-    rows = con.execute("SELECT id,sender,room,text,ts FROM messages WHERE room=? AND ts>? ORDER BY ts",
+    rows = con.execute("SELECT id,sender,room,text,ts FROM messages WHERE room=? AND ts>=? ORDER BY ts",
                        (room, since)).fetchall()
     return [{"id": r[0], "from": r[1], "room": r[2], "text": r[3], "ts": r[4]} for r in rows]
 
