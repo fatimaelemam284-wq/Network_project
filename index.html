@@ -97,3 +97,29 @@ function fmt(ts) {
  function saveChats() {
   try { localStorage.setItem("rooms:" + me, JSON.stringify(Object.keys(chats))); } catch (e) {}
 }
+
+function connect(c) {
+  c.ws = new WebSocket("ws://" + location.host + "/chat?room=" + encodeURIComponent(c.name) + "&since=" + c.last);
+  c.ws.onopen = () => {
+    if (current === c) setStatus(true);
+    c.pending.forEach(msg => c.ws.send(JSON.stringify(msg)));
+  };
+  c.ws.onmessage = e => {
+    const d = JSON.parse(e.data);
+    if (c.seen.has(d.id)) return;             
+    c.seen.add(d.id); c.last = Math.max(c.last, d.ts);
+    c.msgs.push(d);
+    c.pending.delete(d.id);                   
+    if (current === c) {
+      const old = l.querySelector('[data-id="' + d.id + '"]');
+      if (old) old.remove();                  
+      drawBubble(d);
+    } else if (d.from !== me) { c.unread++; }
+    renderList();
+  };
+  c.ws.onclose = () => {
+    if (current === c) setStatus(false);
+    setTimeout(() => connect(c), 1000);        
+  };
+}
+
