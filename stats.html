@@ -1,0 +1,108 @@
+<!-- stats.html (Person D): live server dashboard. Reads GET /stats once per second. -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Server stats</title>
+
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, Helvetica, Arial, sans-serif; background: #f2f4f4; color: #222; }
+  header { padding: 14px 16px; background: #128c7e; color: #fff; font-weight: bold; display: flex; align-items: center; }
+  header span { margin-left: auto; font-weight: normal; font-size: 13px; }
+  main { max-width: 960px; margin: 0 auto; padding: 16px; }
+  h3 { margin: 24px 0 8px; font-size: 16px; }
+
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .card { background: #fff; border-radius: 10px; padding: 14px 16px; }
+  .label { font-size: 13px; color: #666; }
+  .value { font-size: 28px; font-weight: bold; margin-top: 4px; font-variant-numeric: tabular-nums; }
+
+  .scroll { overflow-x: auto; background: #fff; border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 10px 12px; text-align: right; border-bottom: 1px solid #eee; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  th:first-child, td:first-child { text-align: left; }
+  th { font-size: 13px; color: #555; font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  .empty { color: #888; text-align: left; }
+</style>
+
+<header>Server stats <span id="updated">Connecting...</span></header>
+
+<main>
+  <div class="cards">
+    <div class="card"><div class="label">WebSocket connections</div><div class="value" id="c-ws">–</div></div>
+    <div class="card"><div class="label">SSE connections</div><div class="value" id="c-sse">–</div></div>
+    <div class="card"><div class="label">Messages stored</div><div class="value" id="stored">–</div></div>
+    <div class="card"><div class="label">Uptime</div><div class="value" id="uptime">–</div></div>
+  </div>
+
+  <h3>Traffic per protocol <span class="label" id="window"></span></h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Protocol</th><th>Messages in</th><th>Messages out</th><th>Data in</th><th>Data out</th><th>Rate in</th><th>Rate out</th></tr></thead>
+    <tbody id="traffic"></tbody>
+  </table></div>
+
+  <h3>Active rooms</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>Room</th><th>WebSocket</th><th>SSE</th></tr></thead>
+    <tbody id="rooms"></tbody>
+  </table></div>
+</main>
+
+<script>
+const NAMES = {ws: "WebSocket", sse: "HTTP + SSE"};
+
+function bytes(n) {
+  if (n < 1024) return Math.round(n) + " B";
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + " KB";
+  return (n / 1024 / 1024).toFixed(2) + " MB";
+}
+
+function duration(s) {
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60;
+  return h ? h + "h " + m + "m" : m ? m + "m " + (s % 60) + "s" : s + "s";
+}
+
+function row(cells) {
+  const tr = document.createElement("tr");
+  cells.forEach(c => { const td = document.createElement("td"); td.textContent = c; tr.appendChild(td); });
+  return tr;
+}
+
+function render(s) {
+  document.getElementById("c-ws").textContent = s.connections.ws;
+  document.getElementById("c-sse").textContent = s.connections.sse;
+  document.getElementById("stored").textContent = s.stored_messages;
+  document.getElementById("uptime").textContent = duration(s.uptime_s);
+  document.getElementById("window").textContent = "(rates = average over the last " + s.window_s + " s)";
+
+  const traffic = document.getElementById("traffic");
+  traffic.replaceChildren(...Object.keys(NAMES).map(p => {
+    const t = s.totals[p], r = s.rates_per_s[p];
+    return row([NAMES[p], t.msgs_in, t.msgs_out, bytes(t.bytes_in), bytes(t.bytes_out),
+                r.msgs_in + " msg/s · " + bytes(r.bytes_in) + "/s",
+                r.msgs_out + " msg/s · " + bytes(r.bytes_out) + "/s"]);
+  }));
+
+  const names = [...new Set([...Object.keys(s.rooms.ws), ...Object.keys(s.rooms.sse)])].sort();
+  const rooms = document.getElementById("rooms");
+  if (!names.length) {
+    const tr = row(["No one connected"]);
+    tr.firstChild.colSpan = 3; tr.firstChild.className = "empty";
+    rooms.replaceChildren(tr);
+  } else {
+    rooms.replaceChildren(...names.map(n => row([n, s.rooms.ws[n] || 0, s.rooms.sse[n] || 0])));
+  }
+}
+
+async function refresh() {
+  try {
+    const res = await fetch("/stats", {cache: "no-store"});
+    render(await res.json());
+    document.getElementById("updated").textContent = "Updated " + new Date().toLocaleTimeString();
+  } catch (e) {
+    document.getElementById("updated").textContent = "Server unreachable";
+  }
+}
+
+refresh();
+setInterval(refresh, 1000);
+</script>
