@@ -62,7 +62,9 @@ async def chat(ws: WebSocket, room: str = "general", since: int = 0,
         await ws.send_text(json.dumps({"type": "joined"}))
 
     for m in db.history(room, since):            # TEAMMATE
-        await ws.send_text(json.dumps(m))
+        text = json.dumps(m)
+        await ws.send_text(text)
+        stats.record("ws", "out", len(text.encode()))   # D: count replayed messages too, like SSE
     clients.setdefault(room, []).append(ws)      # TEAMMATE
     if user:                                     # NEW
         online.setdefault(room, {})[user] = ws

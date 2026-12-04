@@ -25,7 +25,7 @@
 - No duplicates: id checked in db.save (INSERT OR IGNORE); only new messages are broadcast.
 
 ## Second protocol, stats and performance (Part D)
-**Run:** `python -m uvicorn main:app --host 0.0.0.0 --port 3000 --ws-ping-interval 15`, then open `http://<laptop IP>:3000` on a phone (WebSocket), `/sse` (HTTP + SSE) or `/stats/page` (dashboard).
+**Run:** install once with `python -m pip install -r requirements.txt`, then start `python -m uvicorn main:app --host 0.0.0.0 --port 3000 --ws-ping-interval 15`. The server prints the laptop's Wi-Fi address for phones: `http://<laptop IP>:3000` (WebSocket), `/sse` (HTTP + SSE) and `/stats/page` (dashboard). It warns if `--host 0.0.0.0` is missing, because then phones can't connect.
 
 **Protocol 2: HTTP + Server-Sent Events** (`sse.py`, page `sse.html`)
 - Phone to server: `POST /sse/send` with the same JSON message, one HTTP request per message.
@@ -42,7 +42,7 @@
 
 **Server stats** (`stats.py`, `/stats` as JSON, `/stats/page` dashboard refreshing every second)
 - Active connections per protocol and per room, read from the server's own socket lists.
-- Messages and bytes in/out per protocol, plus rates over the last 10 s. Bytes are the message text only, not HTTP or WebSocket headers.
+- Messages and bytes in/out per protocol, plus rates over the last 10 s. "Out" includes missed messages replayed after a reconnect. Bytes are the message text only, not HTTP or WebSocket headers.
 - Number of messages stored in the database.
 
 **Performance tests** (`perf_test.py`, run while the server is up)
