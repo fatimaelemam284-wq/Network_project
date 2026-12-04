@@ -2,6 +2,7 @@ import json, time, uuid
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 import db
+import stats, sse                                # D: server metrics + second protocol (HTTP + SSE)
 
 app = FastAPI()
 clients = {}   # TEAMMATE: room -> list of connected websockets
@@ -36,8 +37,14 @@ async def broadcast(room, m):
     for c in list(clients.get(room, [])):
         try:
             await c.send_text(text)
+            stats.record("ws", "out", len(text.encode()))   # D: count each message sent
         except Exception:
             remove_client(room, c)
+    sse.publish(m)                               # D: also deliver to phones using HTTP + SSE
+
+
+stats.setup(app, clients, sse.subscribers)       # D: adds /stats and /stats/page
+sse.setup(app, broadcast)                        # D: adds /sse, /sse/stream and /sse/send
 
 
 @app.websocket("/chat")                          # TEAMMATE
@@ -63,7 +70,9 @@ async def chat(ws: WebSocket, room: str = "general", since: int = 0,
     try:                                         # TEAMMATE
         while True:
             try:                                 # CHANGED: ignore bad JSON
-                m = json.loads(await ws.receive_text())
+                raw = await ws.receive_text()                    # D: keep the raw text...
+                stats.record("ws", "in", len(raw.encode()))      # D: ...to count bytes received
+                m = json.loads(raw)
             except json.JSONDecodeError:
                 continue
             if not isinstance(m, dict) or "text" not in m:   # NEW
@@ -73,12 +82,7 @@ async def chat(ws: WebSocket, room: str = "general", since: int = 0,
             m["room"] = room                                 # TEAMMATE
             m["from"] = user or m.get("from", "anonymous")   # NEW: server sets sender
             if db.save(m):
-                for c in list(clients[room]):
-                    try:
-                        await c.send_text(json.dumps(m))
-                    except Exception:
-                        if c in clients[room]:
-                            clients[room].remove(c)
+                await broadcast(room, m)         # D: one fan-out for WebSocket + SSE phones
     except WebSocketDisconnect:
         if ws in clients.get(room, []):
             clients[room].remove(ws)                                  # CHANGED
