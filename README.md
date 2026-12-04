@@ -23,3 +23,31 @@
 - The server sets "from" itself, so a client cannot impersonate someone else.
 - Disconnects: a finally block removes only the leaving user; other clients keep working.
 - No duplicates: id checked in db.save (INSERT OR IGNORE); only new messages are broadcast.
+
+## Second protocol, stats and performance (Part D)
+**Run:** `python -m uvicorn main:app --host 0.0.0.0 --port 3000 --ws-ping-interval 15`, then open `http://<laptop IP>:3000` on a phone (WebSocket), `/sse` (HTTP + SSE) or `/stats/page` (dashboard).
+
+**Protocol 2: HTTP + Server-Sent Events** (`sse.py`, page `sse.html`)
+- Phone to server: `POST /sse/send` with the same JSON message, one HTTP request per message.
+- Server to phone: `GET /sse/stream?room=...` is one HTTP response that never ends. Each message is written as an event: `id: <ts>` then `data: <json>` then a blank line.
+- Same message format, database and rooms as WebSocket, so WebSocket and SSE phones chat together. `main.broadcast()` is the single fan-out: it sends to WebSocket clients and calls `sse.publish()`.
+- Reconnect: the browser's `EventSource` reconnects by itself after 1 s (`retry: 1000`) and sends `Last-Event-ID` (the last ts it got). The server replays everything newer from the database.
+- No duplicates: the phone picks the message id and retries a failed POST with the same id. `db.save` ignores known ids, the stream skips ids it already sent as history, and the page skips ids already on screen.
+- No loss: an unconfirmed message stays in the page's `pending` list and is re-sent until the server echoes it back.
+- Idle streams get a `: ping` comment every 15 s so they are not dropped.
+
+**WebSocket vs HTTP + SSE**
+- WebSocket: one full-duplex TCP connection. After one handshake, each message is a small frame in either direction.
+- HTTP + SSE: two one-way channels. Every send is a full HTTP request with its own headers. Receiving is server push over a normal HTTP response, with reconnect and resume built into the browser.
+
+**Server stats** (`stats.py`, `/stats` as JSON, `/stats/page` dashboard refreshing every second)
+- Active connections per protocol and per room, read from the server's own socket lists.
+- Messages and bytes in/out per protocol, plus rates over the last 10 s. Bytes are the message text only, not HTTP or WebSocket headers.
+- Number of messages stored in the database.
+
+**Performance tests** (`perf_test.py`, run while the server is up)
+- `python perf_test.py` (same laptop) or `python perf_test.py --host <server IP>` (another laptop on the Wi-Fi).
+- Test 1, latency per protocol: N messages sent one at a time; time until each comes back through the server, WebSocket vs SSE.
+- Test 2, scalability: 1/5/10/25/50 WebSocket clients in one room; time until every client gets every message. `received x/y` also checks for loss.
+- Network conditions: run test 1 near the router and far from it. The SSE page also shows the delivery time under each of your own messages, so phones can be measured too.
+- Test messages go to rooms named `perf-...`; delete `chat.db` before the demo for a clean history.
