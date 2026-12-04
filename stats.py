@@ -11,8 +11,10 @@ For each protocol ("ws" = WebSocket, "sse" = HTTP + SSE) it tracks:
 
 main.py and sse.py call record() once per message. Connections are not counted
 separately: they are read straight from the server's own lists of open sockets.
+
+On startup it also prints the addresses phones should open (the laptop's Wi-Fi IP).
 """
-import time
+import socket, sys, time
 from collections import deque
 from pathlib import Path
 
@@ -70,10 +72,49 @@ def snapshot():
     }
 
 
+def lan_ip():
+    """This laptop's IP on the Wi-Fi. Connecting a UDP socket sends no packets: it only
+    makes the OS pick the network interface (and so the IP) it would route through."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"                      # no network at all
+    finally:
+        s.close()
+
+
+def option(name, default):
+    """The value of a uvicorn option such as --port, read from the command that started the server."""
+    args = sys.argv
+    for i, arg in enumerate(args):
+        if arg == name and i + 1 < len(args):
+            return args[i + 1]
+        if arg.startswith(name + "="):
+            return arg.split("=", 1)[1]
+    return default
+
+
+def show_urls():
+    """Print what phones should open, so nobody has to run ipconfig during the demo."""
+    host = option("--host", "127.0.0.1")         # uvicorn's own defaults
+    port = option("--port", "8000")
+    base = f"http://{lan_ip()}:{port}"
+    print(f"\nPhones on the same Wi-Fi can open:\n"
+          f"  WebSocket chat   {base}\n"
+          f"  HTTP + SSE chat  {base}/sse\n"
+          f"  Server stats     {base}/stats/page\n", flush=True)
+    if host not in ("0.0.0.0", "::"):
+        print(f"  WARNING: the server only listens on {host}, so phones cannot connect."
+              f" Start it with --host 0.0.0.0\n", flush=True)
+
+
 def setup(app: FastAPI, clients, sse_subscribers):
     """Add the stats routes. Takes main.py's WebSocket lists and sse.py's stream lists."""
     global ws_clients, sse_streams
     ws_clients, sse_streams = clients, sse_subscribers
+    show_urls()
 
     @app.get("/stats")
     async def stats_json():
