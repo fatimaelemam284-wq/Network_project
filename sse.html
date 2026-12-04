@@ -1,0 +1,145 @@
+<!-- sse.html (Person D): chat page for Protocol 2. Sends with HTTP POST, receives with Server-Sent Events. -->
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat (HTTP + SSE)</title>
+
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; font-family: -apple-system, Helvetica, Arial, sans-serif; background: #ece5dd; }
+  input, button { font-size: 16px; }
+  button { padding: 12px 16px; border: 0; border-radius: 8px; background: #128c7e; color: #fff; cursor: pointer; }
+
+  #join { max-width: 360px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+  #join h2 { text-align: center; color: #128c7e; margin-bottom: 0; }
+  #join p { text-align: center; color: #666; margin-top: 0; font-size: 14px; }
+  #join input { padding: 12px; border: 1px solid #ccc; border-radius: 8px; }
+
+  #chat { height: 100dvh; display: none; flex-direction: column; }
+  #bar { display: flex; align-items: center; gap: 8px; padding: 14px 16px; background: #128c7e; color: #fff; font-weight: bold; }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #f5a623; }
+  #dot.on { background: #2ecc71; }
+  #status { margin-left: auto; font-weight: normal; font-size: 13px; }
+
+  #list { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+  #list li { max-width: 78%; padding: 8px 10px; border-radius: 10px; background: #fff; align-self: flex-start; overflow-wrap: anywhere; }
+  #list li.mine { align-self: flex-end; background: #dcf8c6; }
+  #list li.pending { opacity: 0.5; }
+  .who { font-size: 12px; font-weight: bold; color: #128c7e; }
+  .meta { font-size: 11px; color: #888; text-align: right; }
+
+  #send { display: flex; gap: 8px; padding: 8px; background: #f0f0f0; margin: 0; }
+  #text { flex: 1; padding: 12px; border: 1px solid #ccc; border-radius: 20px; }
+</style>
+
+<form id="join" onsubmit="join(); return false;">
+  <h2>Chat</h2>
+  <p>Protocol 2: HTTP + Server-Sent Events</p>
+  <input id="name" placeholder="Your name" autocomplete="off">
+  <input id="room" placeholder="Room" value="general" autocomplete="off">
+  <button>Join</button>
+</form>
+
+<div id="chat">
+  <div id="bar"><span id="dot"></span><span id="title"></span><span id="status">Connecting...</span></div>
+  <ul id="list"></ul>
+  <form id="send" onsubmit="send(); return false;">
+    <input id="text" placeholder="Type a message" autocomplete="off">
+    <button>Send</button>
+  </form>
+</div>
+
+<script>
+let me, room, source;
+let last = 0;                  // newest ts received, so a reconnect only asks for what we missed
+const seen = new Set();        // ids already on screen: a message is never drawn twice
+const pending = new Map();     // id -> message we sent that the server has not sent back yet
+const sentAt = new Map();      // id -> when we pressed Send, to show how long delivery took
+const bubbles = new Map();     // id -> its <li>, to replace the grey "pending" bubble
+
+function newId() {
+  // crypto.randomUUID only works on https or localhost; phones open the page over plain http
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+}
+
+function join() {
+  me = document.getElementById("name").value.trim();
+  room = document.getElementById("room").value.trim() || "general";
+  if (!me) return;
+  document.getElementById("join").style.display = "none";
+  document.getElementById("chat").style.display = "flex";
+  document.getElementById("title").textContent = room;
+  connect();
+}
+
+// Server -> phone: one long HTTP response. EventSource reconnects on its own and sends
+// the last event id (a ts) back, so the server replays only what we missed.
+function connect() {
+  source = new EventSource("/sse/stream?room=" + encodeURIComponent(room) + "&since=" + last);
+  source.onopen = () => { setStatus(true); pending.forEach(msg => post(msg)); };  // resend unconfirmed
+  source.onmessage = e => show(JSON.parse(e.data));
+  source.onerror = () => {
+    setStatus(false);
+    if (source.readyState === EventSource.CLOSED) setTimeout(connect, 1000);  // browser gave up: retry ourselves
+  };
+}
+
+// Phone -> server: one HTTP POST per message. A failed POST is retried with the SAME id;
+// the server ignores ids it already has, so retrying can never create a duplicate.
+function send() {
+  const box = document.getElementById("text");
+  const text = box.value.trim();
+  if (!text) return;
+  box.value = "";
+  const msg = {id: newId(), type: "msg", from: me, room: room, text: text};
+  pending.set(msg.id, msg);
+  sentAt.set(msg.id, performance.now());
+  draw(Object.assign({ts: Date.now() / 1000}, msg), true);
+  post(msg);
+}
+
+function post(msg) {
+  fetch("/sse/send", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(msg)})
+    .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); })
+    .catch(() => setTimeout(() => { if (pending.has(msg.id)) post(msg); }, 1000));
+}
+
+function show(d) {
+  if (seen.has(d.id)) return;
+  seen.add(d.id);
+  last = Math.max(last, d.ts);
+  pending.delete(d.id);
+  if (bubbles.has(d.id)) bubbles.get(d.id).remove();   // swap the grey bubble for the confirmed one
+  draw(d, false);
+}
+
+function draw(d, isPending) {
+  const li = document.createElement("li");
+  if (d.from === me) li.className = "mine";
+  if (isPending) li.classList.add("pending");
+  if (d.from !== me) {
+    const who = document.createElement("div");
+    who.className = "who"; who.textContent = d.from;
+    li.appendChild(who);
+  }
+  const txt = document.createElement("div");
+  txt.textContent = d.text;
+  li.appendChild(txt);
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  meta.textContent = new Date(d.ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  if (!isPending && sentAt.has(d.id)) {                 // our own message came back: show the latency
+    meta.textContent += " · " + Math.round(performance.now() - sentAt.get(d.id)) + " ms";
+    sentAt.delete(d.id);
+  }
+  li.appendChild(meta);
+  const list = document.getElementById("list");
+  list.appendChild(li);
+  list.scrollTop = list.scrollHeight;
+  bubbles.set(d.id, li);
+}
+
+function setStatus(online) {
+  document.getElementById("dot").className = online ? "on" : "";
+  document.getElementById("status").textContent = online ? "Online" : "Reconnecting...";
+}
+</script>
