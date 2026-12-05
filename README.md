@@ -1,4 +1,29 @@
-# Network_project
+# Network_project: Real-Time Messaging System (CSEN 503)
+A chat app where a laptop is the server and phones are clients on the same Wi-Fi.
+It supports two protocols (WebSocket and HTTP + SSE), registration and login,
+message history across devices, and group chat.
+
+## Members
+- A: judy,abdelhady, server, login and usernames
+- B: habiba.hassan, phone page
+- C: zeina.samir, database
+- D: fatima.alzahraa, SSE, stats, performance tests
+
+## How to run
+1. `python -m pip install -r requirements.txt`
+2. `python -m uvicorn main:app --host 0.0.0.0 --port 3000 --ws-ping-interval 5 --ws-ping-timeout 5`
+3. On a phone on the same Wi-Fi, open `http://<laptop IP>:3000` (the server prints the address).
+   Other pages: `/sse` (HTTP + SSE), `/stats/page` (live dashboard).
+
+## Folder layout
+- `main.py`: WebSocket server, login, rooms
+- `db.py`: SQLite storage (users, messages)
+- `sse.py`, `sse.html`: second protocol (HTTP + SSE)
+- `stats.py`, `stats.html`: live server statistics
+- `index.html`: phone chat page
+- `perf_test.py`: performance tests
+- `requirements.txt`: dependencies
+
 ## Database and Reliability (Member C)
 
 **Storage:** SQLite (`db.py`), file `chat.db`
@@ -14,18 +39,21 @@
 **Sync on reconnect:** the client remembers the last timestamp it received. On reconnect it sends `since=<ts>`, and the server replies with every missed message from the database. The page reconnects automatically after 1 second.
 
 **Group chat:** the `room` field separates chats. The server keeps a list of connections per room and broadcasts only within that room.
-## Server: usernames and disconnects (Part A)
-- Network/Link: server listens on 0.0.0.0:3000 so phones on the same Wi-Fi reach the laptop by its IP.
-- Transport: one WebSocket (TCP) connection per phone; many clients handled at once.
-- Transport: pings every 15 s and drops dead connections (--ws-ping-interval / --ws-ping-timeout).
-- Application: JSON messages over WebSocket with id, from, text, ts, room.
-- Usernames are unique per room (online dictionary checked before joining); duplicates get close code 4001.
-- The server sets "from" itself, so a client cannot impersonate someone else.
-- Disconnects: a finally block removes only the leaving user; other clients keep working.
-- No duplicates: id checked in db.save (INSERT OR IGNORE); only new messages are broadcast.
+## Server: login, usernames and disconnects (Part A)
+- Network/Link: the server listens on 0.0.0.0:3000, so phones on the same Wi-Fi reach the laptop by its IP.
+- Transport: one WebSocket (TCP) connection per phone; many clients are handled at once.
+- Transport: the server pings every 5 s and drops a connection that does not answer within 5 s (`--ws-ping-interval 5 --ws-ping-timeout 5`), so a cut-off phone disappears from the connection count within about 10 s.
+- Application: JSON messages over WebSocket with `type, id, from, room, text, ts`.
+- Login: `POST /login` (JSON body, never the URL) returns a random token. `/chat` takes the username from the token, so a client cannot impersonate someone else. A bad token gets close code 4003.
+- Private rooms: only the two users of a `dm:` room and members of a `grp:` room can join (close code 4003).
+- Reconnect: the same user reconnecting replaces the old connection, so a dropped phone can rejoin immediately.
+- Validation: messages whose `text` is not a string are ignored; the server sets `from`, `ts`, `room` and `type`.
+- History across devices: `GET /rooms?token=...` lists the user's chats, so a new phone sees them after login.
+- Disconnects: a `finally` block removes only the leaving socket; other clients keep working.
+- No duplicates: ids are checked in `db.save` (INSERT OR IGNORE); only new messages are broadcast.
 
 ## Second protocol, stats and performance (Part D)
-**Run:** install once with `python -m pip install -r requirements.txt`, then start `python -m uvicorn main:app --host 0.0.0.0 --port 3000 --ws-ping-interval 15`. The server prints the laptop's Wi-Fi address for phones: `http://<laptop IP>:3000` (WebSocket), `/sse` (HTTP + SSE) and `/stats/page` (dashboard). It warns if `--host 0.0.0.0` is missing, because then phones can't connect.
+**Run:** install once with `python -m pip install -r requirements.txt`, then start `python -m uvicorn main:app --host 0.0.0.0 --port 3000 --ws-ping-interval 5 --ws-ping-timeout 5`. The server prints the laptop's Wi-Fi address for phones: `http://<laptop IP>:3000` (WebSocket), `/sse` (HTTP + SSE) and `/stats/page` (dashboard). It warns if `--host 0.0.0.0` is missing, because then phones can't connect.
 
 **Protocol 2: HTTP + Server-Sent Events** (`sse.py`, page `sse.html`)
 - Phone to server: `POST /sse/send` with the same JSON message, one HTTP request per message.
