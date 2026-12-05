@@ -1,28 +1,60 @@
-import json, time, uuid
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+import json, time, uuid, secrets
+from pathlib import Path
+from pydantic import BaseModel
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect, HTTPException
 from fastapi.responses import HTMLResponse
 import db
-import stats, sse                                # D: server metrics + second protocol (HTTP + SSE)
+import stats, sse                                # D: server metrics + second protocol
+
+BASE = Path(__file__).parent                     # folder of this file, so the server can start from anywhere
 
 app = FastAPI()
-clients = {}   # TEAMMATE: room -> list of connected websockets
-online = {}    # NEW: room -> {username: websocket}, who is connected now
+clients = {}   # room -> list of connected websockets
+online = {}    # room -> {username: websocket}, who is connected now
+tokens = {}    # login token -> username
 
 
-@app.get("/")                                    # TEAMMATE
+class Creds(BaseModel):                          # username + password come in the body, never the URL
+    u: str
+    p: str
+
+
+@app.get("/")
 def home():
-    return HTMLResponse(open("index.html").read())
+    return HTMLResponse((BASE / "index.html").read_text(encoding="utf-8"))
 
-@app.post("/register")                           # TEAMMATE
-def register(u: str, p: str):
-    return {"ok": db.register(u, p)}
+@app.post("/register")
+def register(c: Creds):
+    return {"ok": db.register(c.u.strip(), c.p)}
 
-@app.post("/login")                              # TEAMMATE
-def login(u: str, p: str):
-    return {"ok": db.login(u, p)}
+@app.post("/login")
+def login(c: Creds):
+    u = c.u.strip()
+    if not db.login(u, c.p):
+        return {"ok": False}
+    token = secrets.token_urlsafe(16)            # random, unguessable
+    tokens[token] = u
+    return {"ok": True, "token": token, "u": u}
+
+@app.get("/rooms")                               # chat list across devices
+def rooms(token: str = ""):
+    user = tokens.get(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Login required")
+    return {"rooms": list(db.rooms_for(user))}
 
 
-# NEW: cleanup helper, forgets a socket when a user leaves or dies
+def can_join(user, room):
+    """dm:alice:bob is only for alice and bob. grp: rooms are for members
+    (people who already have messages there) or a brand-new room."""
+    if room.startswith("dm:"):
+        return user in room.split(":")[1:]
+    if room.startswith("grp:"):
+        return room in db.rooms_for(user) or not db.history(room, 0)
+    return True
+
+
+# cleanup helper, forgets a socket when a user leaves or dies
 def remove_client(room, ws):
     if ws in clients.get(room, []):
         clients[room].remove(ws)
@@ -31,62 +63,72 @@ def remove_client(room, ws):
         del users[name]
 
 
-# NEW: sends to everyone; one dead phone can't stop the others
+# sends to everyone; one dead phone can't stop the others
 async def broadcast(room, m):
     text = json.dumps(m)
     for c in list(clients.get(room, [])):
         try:
             await c.send_text(text)
-            stats.record("ws", "out", len(text.encode()))   # D: count each message sent
+            stats.record("ws", "out", len(text.encode()))
         except Exception:
             remove_client(room, c)
-    sse.publish(m)                               # D: also deliver to phones using HTTP + SSE
+    sse.publish(m)                               # D: also deliver to HTTP + SSE phones
 
 
 stats.setup(app, clients, sse.subscribers)       # D: adds /stats and /stats/page
 sse.setup(app, broadcast)                        # D: adds /sse, /sse/stream and /sse/send
 
 
-@app.websocket("/chat")                          # TEAMMATE
+@app.websocket("/chat")
 async def chat(ws: WebSocket, room: str = "general", since: int = 0,
-               user: str = ""):                  # CHANGED: added user
-    user = user.strip()                          # NEW
-    await ws.accept()                            # TEAMMATE
-
-    # NEW: refuse a username that is already connected in this room
-    if user and user in online.get(room, {}):
-        await ws.send_text(json.dumps({"type": "error", "reason": "Username taken"}))
-        await ws.close(code=4001)
+               token: str = ""):
+    await ws.accept()
+    user = tokens.get(token)                     # the username comes ONLY from the token
+    if not user:
+        await ws.send_text(json.dumps({"type": "error", "reason": "Login required"}))
+        await ws.close(code=4003)
         return
-    if user:                                     # NEW: tell the page the name was accepted
-        await ws.send_text(json.dumps({"type": "joined"}))
+    if not can_join(user, room):
+        await ws.send_text(json.dumps({"type": "error", "reason": "Not a member"}))
+        await ws.close(code=4003)
+        return
 
-    for m in db.history(room, since):            # TEAMMATE
+    # same user reconnecting (e.g. phone lost Wi-Fi): the new connection replaces the old one
+    old = online.get(room, {}).get(user)
+    if old is not None:
+        remove_client(room, old)
+        try:
+            await old.close(code=4000)
+        except Exception:
+            pass
+
+    await ws.send_text(json.dumps({"type": "joined"}))
+
+    for m in db.history(room, since):            # missed messages
         text = json.dumps(m)
         await ws.send_text(text)
-        stats.record("ws", "out", len(text.encode()))   # D: count replayed messages too, like SSE
-    clients.setdefault(room, []).append(ws)      # TEAMMATE
-    if user:                                     # NEW
-        online.setdefault(room, {})[user] = ws
+        stats.record("ws", "out", len(text.encode()))
+    clients.setdefault(room, []).append(ws)
+    online.setdefault(room, {})[user] = ws
 
-    try:                                         # TEAMMATE
+    try:
         while True:
-            try:                                 # CHANGED: ignore bad JSON
-                raw = await ws.receive_text()                    # D: keep the raw text...
-                stats.record("ws", "in", len(raw.encode()))      # D: ...to count bytes received
+            try:
+                raw = await ws.receive_text()
+                stats.record("ws", "in", len(raw.encode()))
                 m = json.loads(raw)
             except json.JSONDecodeError:
                 continue
-            if not isinstance(m, dict) or "text" not in m:   # NEW
-                continue
-            m["id"] = m.get("id") or str(uuid.uuid4())       # TEAMMATE
-            m["ts"] = int(time.time())                       # TEAMMATE
-            m["room"] = room                                 # TEAMMATE
-            m["from"] = user or m.get("from", "anonymous")   # NEW: server sets sender
+            if not isinstance(m, dict) or not isinstance(m.get("text"), str):
+                continue                         # text must be a string
+            m["id"] = m.get("id") or str(uuid.uuid4())
+            m["ts"] = int(time.time())
+            m["room"] = room
+            m["from"] = user                     # server sets the sender, no impersonation
+            m["type"] = "msg"
             if db.save(m):
-                await broadcast(room, m)         # D: one fan-out for WebSocket + SSE phones
+                await broadcast(room, m)
     except WebSocketDisconnect:
-        if ws in clients.get(room, []):
-            clients[room].remove(ws)                                  # CHANGED
-    finally:                                     # NEW: runs on every exit
-        remove_client(room, ws)
+        pass
+    finally:
+        remove_client(room, ws)                  # only this socket is removed
