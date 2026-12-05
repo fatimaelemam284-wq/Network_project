@@ -23,6 +23,8 @@ def _check(p, stored):
     return hmac.compare_digest(new.hex(), h)
 
 def register(u, p):
+    if not u or len(u) > 20 or any(ch in u for ch in ":,"):
+        return False
     try:
         con.execute("INSERT INTO users VALUES(?,?)", (u, _hash(p)))
         con.commit()
