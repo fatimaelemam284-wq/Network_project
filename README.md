@@ -4,10 +4,10 @@ It supports two protocols (WebSocket and HTTP + SSE), registration and login,
 message history across devices, and group chat.
 
 ## Members
-- A: judy,abdelhady, server, login and usernames
-- B: habiba.hassan, phone page
-- C: zeina.samir, database
-- D: fatima.alzahraa, SSE, stats, performance tests
+- A: Judy Abdelhady, server, login and usernames
+- B: Habiba Hassan, phone page
+- C: Zeina Samir, database
+- D: Fatima Alzahraa, SSE, stats, performance tests
 
 ## How to run
 1. `python -m pip install -r requirements.txt`
