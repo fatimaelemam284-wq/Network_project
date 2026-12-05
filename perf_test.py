@@ -24,6 +24,18 @@ def new_id():
     return uuid.uuid4().hex
 
 
+def get_token(host, port, name):
+    """Register (ignored if the name exists) and log in; returns a login token."""
+    def post(path, body):
+        c = http.client.HTTPConnection(host, port, timeout=10)
+        c.request("POST", path, json.dumps(body), {"Content-Type": "application/json"})
+        data = json.loads(c.getresponse().read())
+        c.close()
+        return data
+    post("/register", {"u": name, "p": "perf-pass"})
+    return post("/login", {"u": name, "p": "perf-pass"})["token"]
+
+
 def report(name, samples, expected):
     """Print one result line: average, median, 95th percentile and max latency in ms."""
     if not samples:
@@ -41,7 +53,8 @@ def ws_latency(host, port, n):
     """One WebSocket: send a message, wait until the server broadcasts it back to us."""
     room = "perf-ws-" + new_id()[:6]
     times = []
-    with connect(f"ws://{host}:{port}/chat?room={room}") as ws:
+    token = get_token(host, port, "perf-" + new_id()[:8])
+    with connect(f"ws://{host}:{port}/chat?room={room}&token={token}") as ws:
         for i in range(n):
             mid = new_id()
             start = time.perf_counter()
@@ -118,13 +131,18 @@ def ws_fanout(host, port, k, n, gap=0.05):
     def listen(ws):
         try:
             while True:
-                data = ws.recv()                       # wait for the message FIRST...
-                arrivals.put((time.perf_counter(), json.loads(data).get("id")))   # ...then read the clock
+                d = json.loads(ws.recv())              # wait for the message FIRST...
+                if d.get("id"):                        # skip the {"type":"joined"} frame
+                    arrivals.put((time.perf_counter(), d["id"]))   # ...then read the clock
         except Exception:
             pass                                       # socket closed at the end of the test
 
     with ExitStack() as stack:                         # closes all k sockets when the block ends
-        clients = [stack.enter_context(connect(f"ws://{host}:{port}/chat?room={room}")) for _ in range(k)]
+        clients = []
+        for _ in range(k):
+            token = get_token(host, port, "perf-" + new_id()[:8])   # one user per client
+            clients.append(stack.enter_context(
+                connect(f"ws://{host}:{port}/chat?room={room}&token={token}")))
         for ws in clients:
             threading.Thread(target=listen, args=(ws,), daemon=True).start()
 
