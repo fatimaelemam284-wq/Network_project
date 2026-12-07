@@ -6,8 +6,8 @@ message history across devices, and group chat.
 ## Members
 - A: Judy Abdelhady, server, login and usernames
 - B: Habiba Hassan, phone page
-- C: Zeina Samir, database
-- D: Fatima Alzahraa, SSE, stats, performance tests
+- C: Fatima Alzahraa, database
+- D: Zeina Samir , SSE, stats, performance tests
 
 ## How to run
 1. `python -m pip install -r requirements.txt`
