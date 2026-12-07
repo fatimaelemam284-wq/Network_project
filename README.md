@@ -27,7 +27,7 @@ message history across devices, and group chat.
 ## Database and Reliability (Member C)
 
 **Storage:** SQLite (`db.py`), file `chat.db`
-- `users(username PRIMARY KEY, pw)`: passwords stored as SHA-256 hashes
+- `users(username PRIMARY KEY, pw)`: passwords stored as salted PBKDF2-SHA256 hashes (`salt:hash`, 200,000 iterations)
 - `messages(id PRIMARY KEY, sender, room, text, ts)`
 
 **Message format (JSON):** `{id, type, from, room, text, ts}`
