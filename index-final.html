@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chat</title>
+
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; font-family: -apple-system, Helvetica, Arial, sans-serif; background: #ece5dd; }
+  input, button, textarea { font-size: 16px; font-family: inherit; }
+  button { padding: 12px 16px; border: 0; border-radius: 8px; background: #128c7e; color: #fff; cursor: pointer; }
+
+  #login { max-width: 360px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+  #login h2 { text-align: center; color: #128c7e; }
+  #login input { padding: 12px; border: 1px solid #ccc; border-radius: 8px; }
+  #err { color: #c0392b; min-height: 1.2em; margin: 0; }
+
+  #home { height: 100dvh; flex-direction: column; }
+  #homebar { padding: 14px 16px; background: #128c7e; color: #fff; font-weight: bold; display: flex; align-items: center; gap: 8px; }
+  #homebar button { background: #0e6b60; padding: 8px 12px; }
+  #homebar #newbtn { margin-left: auto; }
+  #rooms { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 0; background: #fff; }
+  #rooms li { display: flex; align-items: center; gap: 10px; padding: 16px; border-bottom: 1px solid #eee; cursor: pointer; min-height: 60px; }
+  #rooms .name { font-weight: bold; }
+  #rooms .preview { font-size: 13px; color: #888; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 60vw; }
+  #rooms .badge { margin-left: auto; background: #25d366; color: #fff; border-radius: 12px; min-width: 24px; padding: 2px 8px; text-align: center; font-size: 13px; }
+  #rooms .empty { color: #888; cursor: default; justify-content: center; }
+
+  #chat { height: 100dvh; flex-direction: column; }
+  #bar { display: flex; align-items: center; gap: 8px; padding: 8px 16px; background: #128c7e; color: #fff; font-weight: bold; }
+  #back { background: transparent; padding: 8px 12px 8px 0; font-size: 22px; }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #f5a623; }
+  #dot.on { background: #2ecc71; }
+  #status { margin-left: auto; font-weight: normal; font-size: 13px; }
+
+  #l { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
+  #l li { max-width: 78%; padding: 8px 10px; border-radius: 10px; background: #fff; align-self: flex-start; overflow-wrap: anywhere; }
+  #l li.mine { align-self: flex-end; background: #dcf8c6; }
+  #l .who { font-size: 12px; font-weight: bold; color: #128c7e; }
+  #l .txt { white-space: pre-wrap; }              /* keeps multi-line messages */
+  #l .time { font-size: 11px; color: #888; text-align: right; }
+  #l li.pending { opacity: 0.5; }
+
+  #send { display: flex; gap: 8px; padding: 8px; background: #f0f0f0; align-items: flex-end; }
+  #m { flex: 1; padding: 10px 14px; border: 1px solid #ccc; border-radius: 20px; resize: none;
+       max-height: 120px; line-height: 1.3; overflow-y: auto; }
+</style>
+</head>
+<body>
+
+<div id="login">
+  <h2>Chat</h2>
+  <input id="u" placeholder="Username" autocomplete="username">
+  <input id="p" type="password" placeholder="Password" autocomplete="current-password">
+  <button onclick="auth('login')">Sign in</button>
+  <button onclick="auth('register')">Create account</button>
+  <p id="err"></p>
+</div>
+
+<div id="home" style="display:none">
+  <div id="homebar">
+    <span id="who2"></span>
+    <button id="newbtn" onclick="newChat()">+ New chat</button>
+    <button onclick="logout()">Log out</button>
+  </div>
+  <ul id="rooms"></ul>
+</div>
+
+<div id="chat" style="display:none">
+  <div id="bar">
+    <button id="back" onclick="showHome()">‹</button>
+    <span id="dot"></span><span id="title"></span><span id="status">Connecting...</span>
+  </div>
+  <ul id="l"></ul>
+  <div id="send">
+    <textarea id="m" rows="1" placeholder="Type a message"></textarea>
+    <button onclick="s()">Send</button>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+
+let me = null;             // username (from the server's login reply)
+let token = null;          // login token: the server takes our identity ONLY from this
+let chats = {};            // room name -> chat object
+let current = null;        // the chat that is open on screen
+
+/* ---------- helpers ---------- */
+
+function newId() {
+  // crypto.randomUUID only works on https/localhost; phones use plain http
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
+}
+
+function fmt(ts) {
+  return new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+}
+
+function setStatus(online, text) {
+  $("dot").className = online ? "on" : "";
+  $("status").textContent = text || (online ? "Online" : "Reconnecting...");
+}
+
+function show(id) {            // show one screen, hide the others
+  ["login", "home", "chat"].forEach(x => $(x).style.display = (x === id ? "flex" : "none"));
+}
+
+async function post(path, body) {
+  const r = await fetch(path, {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body)
+  });
+  return r.json();
+}
+
+// dm:alice:bob -> "bob" (the other person)   grp:team:alice,bob,carol -> "team"
+function label(room) {
+  const p = room.split(":");
+  if (p[0] === "dm") return p[1] === me ? p[2] : p[1];
+  if (p[0] === "grp") return p[1] + " (group)";
+  return room;
+}
+
+/* ---------- login / register / logout ---------- */
+
+async function auth(kind) {
+  const u = $("u").value.trim(), p = $("p").value;
+  const err = $("err");
+  err.textContent = "";
+  if (!u || !p) { err.textContent = "Enter a username and password"; return; }
+  if (u.length > 20 || /[:,]/.test(u)) { err.textContent = "Username: max 20 characters, no ':' or ','"; return; }
+  try {
+    if (kind === "register") {
+      const r = await post("/register", {u: u, p: p});          // JSON body, never the URL
+      if (!r.ok) { err.textContent = "Username already taken or invalid"; return; }
+    }
+    const r = await post("/login", {u: u, p: p});
+    if (!r.ok) { err.textContent = "Wrong username or password"; return; }
+    me = r.u; token = r.token;
+    $("p").value = "";
+    await enterHome();
+  } catch (e) {
+    err.textContent = "Cannot reach the server";
+  }
+}
+
+async function enterHome() {
+  $("who2").textContent = me;
+  show("home");
+  let names = [];
+  try {                                                         // chat list from the server (works on any phone)
+    const r = await fetch("/rooms?token=" + encodeURIComponent(token));
+    if (r.status === 401) { logout("Session expired, please sign in again"); return; }
+    names = (await r.json()).rooms || [];
+  } catch (e) {}
+  try {                                                         // plus empty chats created on this phone
+    names = names.concat(JSON.parse(localStorage.getItem("rooms:" + me) || "[]"));
+  } catch (e) {}
+  names.forEach(n => addChat(n));
+  renderList();
+}
+
+function logout(msg) {
+  Object.values(chats).forEach(c => {
+    c.stop = true;
+    if (c.ws) try { c.ws.close(); } catch (e) {}
+  });
+  chats = {}; current = null; me = null; token = null;
+  $("l").innerHTML = "";
+  $("rooms").innerHTML = "";
+  $("err").textContent = typeof msg === "string" ? msg : "";
+  show("login");
+}
+
+/* ---------- chats ---------- */
+
+function addChat(name) {
+  if (chats[name]) return chats[name];
+  const c = {name: name, msgs: [], seen: new Set(), last: 0, unread: 0,
+             ws: null, pending: new Map(), stop: false, reason: ""};
+  chats[name] = c;
+  connect(c);
+  saveChats();
+  renderList();
+  return c;
+}
+
+function saveChats() {
+  if (!me) return;
+  try { localStorage.setItem("rooms:" + me, JSON.stringify(Object.keys(chats))); } catch (e) {}
+}
+
+function removeChat(name) {
+  const c = chats[name];
+  if (!c) return;
+  c.stop = true;
+  delete chats[name];
+  saveChats();
+  if (current === c) showHome();
+  renderList();
+}
+
+function newChat() {
+  const input = prompt("Username to chat with.\nFor a group, write several usernames separated by commas.");
+  if (!input) return;
+  const others = [...new Set(input.split(",").map(x => x.trim()).filter(x => x && x !== me))];
+  if (!others.length) return;
+  if (others.some(x => x.length > 20 || x.includes(":"))) { alert("Invalid username"); return; }
+
+  let room;
+  if (others.length === 1) {
+    room = "dm:" + [me, others[0]].sort().join(":");            // sorted, so both people get the same room
+  } else {
+    let g = prompt("Group name:");
+    if (!g) return;
+    g = g.trim();
+    if (!g || /[:,]/.test(g)) { alert("Group name cannot be empty or contain ':' or ','"); return; }
+    const members = [me].concat(others).sort();
+    room = "grp:" + g + ":" + members.join(",");
+  }
+  addChat(room);
+  openChat(room);
+}
+
+function openChat(name) {
+  const c = chats[name];
+  if (!c) return;
+  current = c;
+  c.unread = 0;
+  $("title").textContent = label(name);
+  const list = $("l");
+  list.innerHTML = "";
+  c.msgs.slice().sort((a, b) => a.ts - b.ts).forEach(d => drawBubble(d));
+  c.pending.forEach(m => drawBubble({id: m.id, from: me, text: m.text, ts: Math.floor(Date.now() / 1000)}, true));
+  const live = c.ws && c.ws.readyState === 1;
+  if (c.stop) setStatus(false, "Disconnected");
+  else setStatus(live);
+  show("chat");
+  list.scrollTop = list.scrollHeight;
+  $("m").focus();
+}
+
+function showHome() {
+  current = null;
+  show("home");
+  renderList();
+}
+
+/* ---------- WebSocket ---------- */
+
+function connect(c) {
+  if (!token || c.stop) return;
+  const proto = location.protocol === "https:" ? "wss://" : "ws://";
+  const ws = new WebSocket(proto + location.host + "/chat?room=" + encodeURIComponent(c.name) +
+                           "&since=" + c.last + "&token=" + encodeURIComponent(token));
+  c.ws = ws;
+
+  ws.onopen = () => {
+    if (c.ws !== ws) return;
+    if (current === c) setStatus(true);
+    c.pending.forEach(msg => ws.send(JSON.stringify(msg)));     // re-send anything not confirmed yet
+  };
+
+  ws.onmessage = e => {
+    if (c.ws !== ws) return;
+    let d;
+    try { d = JSON.parse(e.data); } catch (err) { return; }
+    if (d.type === "error") { c.reason = d.reason || ""; return; }   // "Login required" / "Not a member"
+    if (d.type !== "msg" || !d.id) return;                            // ignore "joined" and anything else
+    if (c.seen.has(d.id)) return;
+    c.seen.add(d.id);
+    c.last = Math.max(c.last, d.ts);
+    c.msgs.push(d);
+    c.pending.delete(d.id);
+    if (current === c) {
+      const old = $("l").querySelector('[data-id="' + d.id + '"]');
+      if (old) old.remove();                                          // replace the grey pending bubble
+      drawBubble(d);
+    } else if (d.from !== me) {
+      c.unread++;
+    }
+    renderList();
+  };
+
+  ws.onclose = ev => {
+    if (c.ws !== ws || c.stop) return;                 // an old socket that was already replaced
+    if (current === c) setStatus(false);
+
+    if (ev.code === 4003) {                            // server refused us: do NOT retry
+      c.stop = true;
+      if (c.reason === "Not a member") {
+        alert("You are not a member of this chat.");
+        removeChat(c.name);
+      } else {
+        logout("Session expired, please sign in again");
+      }
+      return;
+    }
+    if (ev.code === 4000 || ev.code === 4001) {        // opened on another device / name taken: do NOT retry
+      c.stop = true;
+      if (current === c) setStatus(false, "Opened on another device");
+      return;
+    }
+    setTimeout(() => { if (chats[c.name] === c && !c.stop) connect(c); }, 1000);
+  };
+}
+
+/* ---------- sending ---------- */
+
+function s() {
+  if (!current) return;
+  const box = $("m");
+  const text = box.value.replace(/\s+$/, "");          // keep inner line breaks, trim the end
+  if (!text.trim()) return;
+  box.value = "";
+  box.style.height = "auto";
+  const c = current;
+  const msg = {id: newId(), type: "msg", text: text};   // the server sets from / room / ts
+  c.pending.set(msg.id, msg);
+  drawBubble({id: msg.id, from: me, text: text, ts: Math.floor(Date.now() / 1000)}, true);
+  if (c.ws && c.ws.readyState === 1) c.ws.send(JSON.stringify(msg));
+  // if not connected, onopen re-sends it after reconnecting
+}
+
+/* ---------- drawing ---------- */
+
+function drawBubble(d, pending) {
+  const list = $("l");
+  const li = document.createElement("li");
+  li.dataset.id = d.id;
+  if (d.from === me) li.className = "mine";
+  if (pending) li.classList.add("pending");
+  const who = document.createElement("div");
+  who.className = "who"; who.textContent = d.from;
+  const txt = document.createElement("div");
+  txt.className = "txt"; txt.textContent = d.text;
+  const time = document.createElement("div");
+  time.className = "time"; time.textContent = fmt(d.ts);
+  if (d.from !== me) li.appendChild(who);
+  li.appendChild(txt); li.appendChild(time);
+  list.appendChild(li);
+  list.scrollTop = list.scrollHeight;
+}
+
+function renderList() {
+  const ul = $("rooms");
+  ul.innerHTML = "";
+  const all = Object.values(chats);
+  if (!all.length) {
+    const li = document.createElement("li");
+    li.className = "empty"; li.textContent = "No chats yet. Tap + New chat.";
+    ul.appendChild(li);
+    return;
+  }
+  all.sort((a, b) => b.last - a.last);
+  all.forEach(c => {
+    const li = document.createElement("li");
+    li.onclick = () => openChat(c.name);
+    const box = document.createElement("div");
+    const name = document.createElement("div");
+    name.className = "name"; name.textContent = label(c.name);
+    const prev = document.createElement("div");
+    prev.className = "preview";
+    const lastMsg = c.msgs[c.msgs.length - 1];
+    prev.textContent = lastMsg ? lastMsg.from + ": " + lastMsg.text : "No messages yet";
+    box.appendChild(name); box.appendChild(prev);
+    li.appendChild(box);
+    if (c.unread > 0) {
+      const b = document.createElement("span");
+      b.className = "badge"; b.textContent = c.unread;
+      li.appendChild(b);
+    }
+    ul.appendChild(li);
+  });
+}
+
+/* ---------- keyboard ---------- */
+
+$("m").addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); s(); }   // Enter sends, Shift+Enter = new line
+});
+$("m").addEventListener("input", e => {                                 // grow the box with the text
+  e.target.style.height = "auto";
+  e.target.style.height = Math.min(e.target.scrollHeight, 120) + "px";
+});
+$("p").addEventListener("keydown", e => { if (e.key === "Enter") auth("login"); });
+</script>
+</body>
+</html>
