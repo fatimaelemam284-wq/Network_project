@@ -73,10 +73,10 @@ def ws_latency(host, port, n):
 class SSEListener(threading.Thread):
     """Keeps GET /sse/stream open and queues (arrival time, message) for every event."""
 
-    def __init__(self, host, port, room):
+    def __init__(self, host, port, room, token):
         super().__init__(daemon=True)
         self.conn = http.client.HTTPConnection(host, port, timeout=30)
-        self.conn.request("GET", f"/sse/stream?room={room}")
+        self.conn.request("GET", f"/sse/stream?room={room}&token={token}")
         self.response = self.conn.getresponse()       # returns once the server has subscribed us
         self.inbox = queue.Queue()
 
@@ -85,7 +85,9 @@ class SSEListener(threading.Thread):
             for line in self.response:                 # the stream arrives one line at a time
                 line = line.decode().strip()
                 if line.startswith("data:"):
-                    self.inbox.put((time.perf_counter(), json.loads(line[5:])))
+                    m = json.loads(line[5:])
+                    if m.get("id"):                    # skip ping events, they carry no message
+                        self.inbox.put((time.perf_counter(), m))
         except Exception:
             pass                                       # connection closed at the end of the test
 
@@ -96,15 +98,17 @@ class SSEListener(threading.Thread):
 def sse_latency(host, port, n):
     """POST a message, wait until it arrives on our open SSE stream."""
     room = "perf-sse-" + new_id()[:6]
-    listener = SSEListener(host, port, room)
+    token = get_token(host, port, "perf-" + new_id()[:8])
+    listener = SSEListener(host, port, room, token)
     listener.start()
     poster = http.client.HTTPConnection(host, port, timeout=10)    # reused for every POST (keep-alive)
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
     times = []
     for i in range(n):
         mid = new_id()
-        body = json.dumps({"id": mid, "type": "msg", "from": "perf", "room": room, "text": f"ping {i}"})
+        body = json.dumps({"id": mid, "type": "msg", "room": room, "text": f"ping {i}"})
         start = time.perf_counter()
-        poster.request("POST", "/sse/send", body, {"Content-Type": "application/json"})
+        poster.request("POST", "/sse/send", body, headers)
         poster.getresponse().read()
         deadline = start + 5
         try:

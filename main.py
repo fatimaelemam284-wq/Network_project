@@ -75,8 +75,8 @@ async def broadcast(room, m):
     sse.publish(m)                               # D: also deliver to HTTP + SSE phones
 
 
-stats.setup(app, clients, sse.subscribers)       # D: adds /stats and /stats/page
-sse.setup(app, broadcast)                        # D: adds /sse, /sse/stream and /sse/send
+stats.setup(app, clients, online, sse.snapshot)  # D: adds /stats and /stats/page
+sse.setup(app, broadcast, tokens, can_join)      # D: adds /sse, /sse/stream and /sse/send (same login and rooms)
 
 
 @app.websocket("/chat")

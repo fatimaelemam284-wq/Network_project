@@ -14,6 +14,8 @@
   .card { background: #fff; border-radius: 10px; padding: 14px 16px; }
   .label { font-size: 13px; color: #666; }
   .value { font-size: 28px; font-weight: bold; margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .sub { font-size: 12px; color: #888; margin-top: 2px; }
+  .card.main { border-left: 4px solid #128c7e; }
 
   .scroll { overflow-x: auto; background: #fff; border-radius: 10px; }
   table { width: 100%; border-collapse: collapse; }
@@ -28,8 +30,9 @@
 
 <main>
   <div class="cards">
-    <div class="card"><div class="label">WebSocket connections</div><div class="value" id="c-ws">–</div></div>
-    <div class="card"><div class="label">SSE connections</div><div class="value" id="c-sse">–</div></div>
+    <div class="card main"><div class="label">Users online (phones)</div><div class="value" id="users">–</div><div class="sub" id="users-split"></div></div>
+    <div class="card"><div class="label">WebSocket connections</div><div class="value" id="c-ws">–</div><div class="sub">one per open chat</div></div>
+    <div class="card"><div class="label">SSE streams</div><div class="value" id="c-sse">–</div><div class="sub">one per phone</div></div>
     <div class="card"><div class="label">Messages stored</div><div class="value" id="stored">–</div></div>
     <div class="card"><div class="label">Uptime</div><div class="value" id="uptime">–</div></div>
   </div>
@@ -68,6 +71,9 @@ function row(cells) {
 }
 
 function render(s) {
+  document.getElementById("users").textContent = s.users_online.total;
+  document.getElementById("users-split").textContent =
+    "WebSocket " + s.users_online.ws + " · SSE " + s.users_online.sse;
   document.getElementById("c-ws").textContent = s.connections.ws;
   document.getElementById("c-sse").textContent = s.connections.sse;
   document.getElementById("stored").textContent = s.stored_messages;

@@ -1,16 +1,19 @@
 """
 stats.py (Person D): real-time server metrics for monitoring and debugging.
 
-For each protocol ("ws" = WebSocket, "sse" = HTTP + SSE) it tracks:
-  - active connections right now, and how many in each room
+It tracks:
+  - users online right now: logged-in users with at least one open connection.
+    This is the "phones connected" number: the phone page opens one WebSocket per
+    chat, so one phone can hold several sockets.
+  - per protocol ("ws" = WebSocket, "sse" = HTTP + SSE): open connections, and how many in each room
   - totals: messages and bytes received ("in") and sent to clients ("out")
   - rates over the last WINDOW seconds (messages/s and bytes/s)
 
   GET /stats        the numbers as JSON
   GET /stats/page   a dashboard that refreshes every second
 
-main.py and sse.py call record() once per message. Connections are not counted
-separately: they are read straight from the server's own lists of open sockets.
+main.py and sse.py call record() once per message. Connections and users are not
+counted separately: they are read straight from the server's own lists of open sockets.
 
 On startup it also prints the addresses phones should open (the laptop's Wi-Fi IP).
 """
@@ -31,7 +34,8 @@ PROTOCOLS = ("ws", "sse")
 totals = {p: {"msgs_in": 0, "msgs_out": 0, "bytes_in": 0, "bytes_out": 0} for p in PROTOCOLS}
 recent = deque()            # (time, protocol, direction, nbytes) for the last WINDOW seconds
 ws_clients = {}             # set by setup(): main.py's  room -> list of WebSockets
-sse_streams = {}            # set by setup(): sse.py's   room -> set of open streams
+ws_online = {}              # set by setup(): main.py's  room -> {username: WebSocket}
+sse_info = lambda: (0, {}, set())   # set by setup(): sse.snapshot() -> (open streams, room -> streams, usernames)
 
 
 def record(protocol, direction, nbytes):
@@ -59,11 +63,13 @@ def snapshot():
         rates[protocol]["bytes_" + direction] += nbytes / WINDOW
 
     ws_rooms = {room: len(socks) for room, socks in ws_clients.items() if socks}
-    sse_rooms = {room: len(qs) for room, qs in sse_streams.items() if qs}
+    sse_count, sse_rooms, sse_users = sse_info()
+    ws_users = {name for users in ws_online.values() for name in users}
     stored = db.con.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
     return {
         "uptime_s": int(now - START),
-        "connections": {"ws": sum(ws_rooms.values()), "sse": sum(sse_rooms.values())},
+        "users_online": {"total": len(ws_users | sse_users), "ws": len(ws_users), "sse": len(sse_users)},
+        "connections": {"ws": sum(ws_rooms.values()), "sse": sse_count},
         "rooms": {"ws": ws_rooms, "sse": sse_rooms},
         "totals": totals,
         "rates_per_s": {p: {k: round(v, 1) for k, v in r.items()} for p, r in rates.items()},
@@ -110,10 +116,11 @@ def show_urls():
               f" Start it with --host 0.0.0.0\n", flush=True)
 
 
-def setup(app: FastAPI, clients, sse_subscribers):
-    """Add the stats routes. Takes main.py's WebSocket lists and sse.py's stream lists."""
-    global ws_clients, sse_streams
-    ws_clients, sse_streams = clients, sse_subscribers
+def setup(app: FastAPI, clients, online, sse_snapshot):
+    """Add the stats routes. Takes main.py's WebSocket lists (sockets per room, users per room)
+    and sse.snapshot, which describes the open SSE streams."""
+    global ws_clients, ws_online, sse_info
+    ws_clients, ws_online, sse_info = clients, online, sse_snapshot
     show_urls()
 
     @app.get("/stats")
