@@ -55,21 +55,27 @@ message history across devices, and group chat.
 ## Second protocol, stats and performance (Part D)
 **Run:** install once with `python -m pip install -r requirements.txt`, then start `python -m uvicorn main:app --host 0.0.0.0 --port 3000 --ws-ping-interval 5 --ws-ping-timeout 5`. The server prints the laptop's Wi-Fi address for phones: `http://<laptop IP>:3000` (WebSocket), `/sse` (HTTP + SSE) and `/stats/page` (dashboard). It warns if `--host 0.0.0.0` is missing, because then phones can't connect.
 
-**Protocol 2: HTTP + Server-Sent Events** (`sse.py`, page `sse.html`)
-- Phone to server: `POST /sse/send` with the same JSON message, one HTTP request per message.
-- Server to phone: `GET /sse/stream?room=...` is one HTTP response that never ends. Each message is written as an event: `id: <ts>` then `data: <json>` then a blank line.
+**Protocol 2: HTTP + Server-Sent Events** (`sse.py`, page `sse.html`: the whole chat with login, DMs and groups)
+- Login: the same `POST /login` token as the WebSocket side. The sender (`from`) is taken from the token, never from the message, and only members can read or post in a `dm:` or `grp:` room (`can_join` in `main.py`).
+- Phone to server: `POST /sse/send`, one HTTP request per message. Header `Authorization: Bearer <token>`, body `{"id", "type": "msg", "room", "text"}`. Answers: `200 {"ok": true}`, `401` not logged in, `403` not a member, `400` bad message.
+- Server to phone: `GET /sse/stream?token=...&since=<ts>` is one HTTP response that never ends. Each message is written as an event: `id: <ts>` then `data: <json>` then a blank line. One stream per phone carries all of the user's chats, including chats other people start later. (`room=...` follows a single room instead; the performance tests use it.) `EventSource` cannot send headers, so the token goes in the URL, like `/chat`.
+- Refused stream (bad token or not a member): one `event: refused` with the reason, then the response ends and the page stops retrying, like close code 4003 on the WebSocket side.
 - Same message format, database and rooms as WebSocket, so WebSocket and SSE phones chat together. `main.broadcast()` is the single fan-out: it sends to WebSocket clients and calls `sse.publish()`.
-- Reconnect: the browser's `EventSource` reconnects by itself after 1 s (`retry: 1000`) and sends `Last-Event-ID` (the last ts it got). The server replays everything newer from the database.
+- Reconnect: the browser's `EventSource` reconnects by itself after 1 s (`retry: 1000`) and sends `Last-Event-ID` (the last ts it got). The server replays everything newer from the database, oldest first across all chats.
+- Dead streams: the server sends `event: ping` every 5 s. If the page hears nothing for 12 s (for example after airplane mode), it opens a new stream. It also reconnects as soon as the browser reports the network is back (`online` event).
 - No duplicates: the phone picks the message id and retries a failed POST with the same id. `db.save` ignores known ids, the stream skips ids it already sent as history, and the page skips ids already on screen.
 - No loss: an unconfirmed message stays in the page's `pending` list and is re-sent until the server echoes it back.
-- Idle streams get a `: ping` comment every 15 s so they are not dropped.
+- Text is sent exactly as typed (never trimmed) and shown with line breaks and tabs kept. On a phone, Enter adds a new line and the Send button sends; on a laptop, Enter sends and Shift+Enter adds a line.
+- Known limit: the server only notices an SSE phone that vanished without closing (airplane mode) when TCP gives up on the unanswered pings, which can take much longer than the 10 s of the WebSocket ping. The phone side recovers within about 12 s.
 
 **WebSocket vs HTTP + SSE**
 - WebSocket: one full-duplex TCP connection. After one handshake, each message is a small frame in either direction.
 - HTTP + SSE: two one-way channels. Every send is a full HTTP request with its own headers. Receiving is server push over a normal HTTP response, with reconnect and resume built into the browser.
+- Dead-peer detection: WebSocket has ping/pong frames in both directions. SSE has no channel from phone to server, so only the phone can check the stream (the ping events).
 
 **Server stats** (`stats.py`, `/stats` as JSON, `/stats/page` dashboard refreshing every second)
-- Active connections per protocol and per room, read from the server's own socket lists.
+- Users online: logged-in users with at least one open connection, one per phone. This is the number to watch when a phone joins or drops; it falls by 1 within about 10 s when a WebSocket phone is cut off.
+- Open connections per protocol and per room, read from the server's own socket lists. The phone page opens one WebSocket per chat, so one phone can hold several; the SSE page opens one stream per phone.
 - Messages and bytes in/out per protocol, plus rates over the last 10 s. "Out" includes missed messages replayed after a reconnect. Bytes are the message text only, not HTTP or WebSocket headers.
 - Number of messages stored in the database.
 
