@@ -1,116 +1,317 @@
-<!-- sse.html (Person D): chat page for Protocol 2. Sends with HTTP POST, receives with Server-Sent Events. -->
+<!DOCTYPE html>
+<!-- sse.html (Person D): the whole chat over Protocol 2. Sends with HTTP POST, receives with Server-Sent Events. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Chat (HTTP + SSE)</title>
 
 <style>
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; font-family: -apple-system, Helvetica, Arial, sans-serif; background: #ece5dd; }
-  input, button { font-size: 16px; }
+  input, button, textarea { font-size: 16px; font-family: inherit; }
   button { padding: 12px 16px; border: 0; border-radius: 8px; background: #128c7e; color: #fff; cursor: pointer; }
+  button.light { background: transparent; color: #fff; padding: 8px 10px; }
 
-  #join { max-width: 360px; margin: 0 auto; padding: 24px; display: flex; flex-direction: column; gap: 12px; }
-  #join h2 { text-align: center; color: #128c7e; margin-bottom: 0; }
-  #join p { text-align: center; color: #666; margin-top: 0; font-size: 14px; }
-  #join input { padding: 12px; border: 1px solid #ccc; border-radius: 8px; }
+  #login { max-width: 360px; margin: 0 auto; padding: 24px; flex-direction: column; gap: 12px; }
+  #login h2 { text-align: center; color: #128c7e; margin-bottom: 0; }
+  #login p { text-align: center; color: #666; margin-top: 0; font-size: 14px; }
+  #login input { padding: 12px; border: 1px solid #ccc; border-radius: 8px; }
+  #login .row { display: flex; gap: 8px; }
+  #login .row button { flex: 1; }
+  #err { color: #c0392b; text-align: center; min-height: 1.2em; font-size: 14px; }
 
-  #chat { height: 100dvh; display: none; flex-direction: column; }
-  #bar { display: flex; align-items: center; gap: 8px; padding: 14px 16px; background: #128c7e; color: #fff; font-weight: bold; }
-  #dot { width: 10px; height: 10px; border-radius: 50%; background: #f5a623; }
+  #home, #chat { height: 100dvh; flex-direction: column; }
+  .bar { display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: #128c7e; color: #fff; font-weight: bold; min-height: 52px; }
+  .bar .right { margin-left: auto; display: flex; align-items: center; gap: 4px; }
+  .proto { font-weight: normal; font-size: 12px; opacity: 0.85; }
+  #dot { width: 10px; height: 10px; border-radius: 50%; background: #f5a623; flex: none; }
   #dot.on { background: #2ecc71; }
-  #status { margin-left: auto; font-weight: normal; font-size: 13px; }
+  #status { font-weight: normal; font-size: 13px; }
+
+  #rooms { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 0; background: #fff; }
+  #rooms li { display: flex; align-items: center; gap: 8px; padding: 14px 16px; border-bottom: 1px solid #eee; cursor: pointer; }
+  #rooms li > div { flex: 1; min-width: 0; }
+  #rooms .name { font-weight: bold; }
+  #rooms .preview { color: #777; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #rooms .badge { background: #25d366; color: #fff; border-radius: 12px; padding: 2px 8px; font-size: 12px; font-weight: bold; }
+  #rooms li.empty { color: #888; cursor: default; justify-content: center; }
 
   #list { flex: 1; overflow-y: auto; list-style: none; margin: 0; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
   #list li { max-width: 78%; padding: 8px 10px; border-radius: 10px; background: #fff; align-self: flex-start; overflow-wrap: anywhere; }
   #list li.mine { align-self: flex-end; background: #dcf8c6; }
   #list li.pending { opacity: 0.5; }
+  #list li.failed { opacity: 1; background: #fbebeb; }
   .who { font-size: 12px; font-weight: bold; color: #128c7e; }
+  .txt { white-space: pre-wrap; }                      /* show line breaks and tabs exactly as typed */
   .meta { font-size: 11px; color: #888; text-align: right; }
 
-  #send { display: flex; gap: 8px; padding: 8px; background: #f0f0f0; margin: 0; }
-  #text { flex: 1; padding: 12px; border: 1px solid #ccc; border-radius: 20px; }
+  #send { display: flex; gap: 8px; padding: 8px; background: #f0f0f0; align-items: flex-end; }
+  #text { flex: 1; padding: 10px 12px; border: 1px solid #ccc; border-radius: 20px; resize: none; max-height: 120px; line-height: 1.3; }
 </style>
+</head>
+<body>
 
-<form id="join" onsubmit="join(); return false;">
+<div id="login" style="display:flex">
   <h2>Chat</h2>
   <p>Protocol 2: HTTP + Server-Sent Events</p>
-  <input id="name" placeholder="Your name" autocomplete="off">
-  <input id="room" placeholder="Room" value="general" autocomplete="off">
-  <button>Join</button>
-</form>
+  <input id="u" placeholder="Username" autocomplete="username" autocapitalize="none">
+  <input id="p" placeholder="Password" type="password" autocomplete="current-password">
+  <div class="row">
+    <button onclick="auth('login')">Sign in</button>
+    <button onclick="auth('register')">Register</button>
+  </div>
+  <div id="err"></div>
+</div>
 
-<div id="chat">
-  <div id="bar"><span id="dot"></span><span id="title"></span><span id="status">Connecting...</span></div>
+<div id="home" style="display:none">
+  <div class="bar">
+    <span id="who"></span><span class="proto">HTTP + SSE</span>
+    <div class="right">
+      <button class="light" onclick="newChat()">+ New chat</button>
+      <button class="light" onclick="logout()">Log out</button>
+    </div>
+  </div>
+  <ul id="rooms"></ul>
+</div>
+
+<div id="chat" style="display:none">
+  <div class="bar">
+    <button class="light" onclick="showHome()">‹</button>
+    <span id="dot"></span><span id="title"></span>
+    <span class="right"><span id="status">Connecting...</span></span>
+  </div>
   <ul id="list"></ul>
-  <form id="send" onsubmit="send(); return false;">
-    <input id="text" placeholder="Type a message" autocomplete="off">
-    <button>Send</button>
-  </form>
+  <div id="send">
+    <textarea id="text" rows="1" placeholder="Type a message"></textarea>
+    <button onmousedown="event.preventDefault()" onclick="send()">Send</button>
+  </div>
 </div>
 
 <script>
-let me, room, source;
+const $ = id => document.getElementById(id);
+const DESKTOP = matchMedia("(pointer: fine)").matches;  // real keyboard: Enter sends. Phones: Enter = new line.
+
+let me = null, token = null;   // username and login token (the server takes our identity ONLY from the token)
+let source = null;             // the one EventSource of this phone: it carries every chat we are in
 let last = 0;                  // newest ts received, so a reconnect only asks for what we missed
-const seen = new Set();        // ids already on screen: a message is never drawn twice
-const pending = new Map();     // id -> message we sent that the server has not sent back yet
+let chats = {};                // room -> {name, msgs, unread}
+let current = null;            // the chat open on screen
+let watchdog = null;           // fires if the stream goes silent: the server pings every 5 s
+const seen = new Set();        // ids already received: a message is never shown twice
+const pending = new Map();     // id -> message we sent that has not come back on the stream yet
 const sentAt = new Map();      // id -> when we pressed Send, to show how long delivery took
-const bubbles = new Map();     // id -> its <li>, to replace the grey "pending" bubble
+const bubbles = new Map();     // id -> its <li> on screen, to swap the grey "pending" bubble
 
 function newId() {
   // crypto.randomUUID only works on https or localhost; phones open the page over plain http
   if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
-  return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 12);
+  return Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 10);
 }
 
-function join() {
-  me = document.getElementById("name").value.trim();
-  room = document.getElementById("room").value.trim() || "general";
-  if (!me) return;
-  document.getElementById("join").style.display = "none";
-  document.getElementById("chat").style.display = "flex";
-  document.getElementById("title").textContent = room;
-  connect();
+function show(id) { ["login", "home", "chat"].forEach(x => $(x).style.display = x === id ? "flex" : "none"); }
+
+function fmt(ts) { return new Date(ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}); }
+
+// dm:alice:bob -> "bob" (the other person)   grp:team:alice,bob,carol -> "team (group)"
+function label(room) {
+  const p = room.split(":");
+  if (p[0] === "dm") return p[1] === me ? p[2] : p[1];
+  if (p[0] === "grp") return p[1] + " (group)";
+  return room;
 }
 
-// Server -> phone: one long HTTP response. EventSource reconnects on its own and sends
-// the last event id (a ts) back, so the server replays only what we missed.
+/* ---------- login ---------- */
+
+async function postJSON(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  return r.json();
+}
+
+async function auth(kind) {
+  const u = $("u").value.trim(), p = $("p").value, err = $("err");
+  err.textContent = "";
+  if (!u || !p) { err.textContent = "Enter a username and password"; return; }
+  if (u.length > 20 || /[:,]/.test(u)) { err.textContent = "Username: max 20 characters, no ':' or ','"; return; }
+  try {
+    if (kind === "register" && !(await postJSON("/register", {u: u, p: p})).ok) {
+      err.textContent = "Username already taken or invalid"; return;
+    }
+    const r = await postJSON("/login", {u: u, p: p});              // JSON body, never the URL
+    if (!r.ok) { err.textContent = "Wrong username or password"; return; }
+    me = r.u; token = r.token;
+    $("p").value = "";
+    $("who").textContent = me;
+    loadLocalChats();
+    renderList();
+    show("home");
+    connect();                                                     // history of every chat arrives on the stream
+  } catch (e) {
+    err.textContent = "Cannot reach the server";
+  }
+}
+
+function logout(msg) {
+  if (source) source.close();
+  source = null; clearTimeout(watchdog);
+  me = token = null; chats = {}; current = null; last = 0;
+  seen.clear(); pending.clear(); sentAt.clear(); bubbles.clear();
+  $("list").innerHTML = ""; $("rooms").innerHTML = "";
+  $("err").textContent = typeof msg === "string" ? msg : "";
+  show("login");
+}
+
+/* ---------- server -> phone: Server-Sent Events ---------- */
+
+// One long HTTP response for all our chats. EventSource reconnects on its own and sends the
+// last event id (a ts) back, so the server replays only what we missed.
 function connect() {
-  source = new EventSource("/sse/stream?room=" + encodeURIComponent(room) + "&since=" + last);
-  source.onopen = () => { setStatus(true); pending.forEach(msg => post(msg)); };  // resend unconfirmed
-  source.onmessage = e => show(JSON.parse(e.data));
-  source.onerror = () => {
+  if (!token) return;
+  if (source) source.close();
+  const es = new EventSource("/sse/stream?token=" + encodeURIComponent(token) + "&since=" + last);
+  source = es;
+  es.onopen = () => { if (source === es) { setStatus(true); alive(); } };
+  es.onmessage = e => { if (source === es) { alive(); receive(JSON.parse(e.data)); } };
+  es.addEventListener("ping", () => { if (source === es) alive(); });
+  es.addEventListener("refused", () => {                          // bad token, e.g. the server restarted
+    es.close();
+    if (source === es) logout("Session expired, please sign in again");
+  });
+  es.onerror = () => {
+    if (source !== es) return;
     setStatus(false);
-    if (source.readyState === EventSource.CLOSED) setTimeout(connect, 1000);  // browser gave up: retry ourselves
+    if (es.readyState === EventSource.CLOSED) setTimeout(() => { if (source === es) connect(); }, 1000);
   };
 }
 
-// Phone -> server: one HTTP POST per message. A failed POST is retried with the SAME id;
-// the server ignores ids it already has, so retrying can never create a duplicate.
-function send() {
-  const box = document.getElementById("text");
-  const text = box.value.trim();
-  if (!text) return;
-  box.value = "";
-  const msg = {id: newId(), type: "msg", from: me, room: room, text: text};
-  pending.set(msg.id, msg);
-  sentAt.set(msg.id, performance.now());
-  draw(Object.assign({ts: Date.now() / 1000}, msg), true);
-  post(msg);
+// Any event or ping means the stream works. 12 s of silence means it died without the browser
+// noticing (e.g. airplane mode), so open a new one.
+function alive() {
+  clearTimeout(watchdog);
+  watchdog = setTimeout(() => { if (token) { setStatus(false); connect(); } }, 12000);
 }
 
-function post(msg) {
-  fetch("/sse/send", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(msg)})
-    .then(r => { if (!r.ok) throw new Error("HTTP " + r.status); })
-    .catch(() => setTimeout(() => { if (pending.has(msg.id)) post(msg); }, 1000));
-}
+window.addEventListener("online", () => { if (token) connect(); });   // network is back: reconnect now
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && token && (!source || source.readyState === EventSource.CLOSED)) connect();
+});
 
-function show(d) {
-  if (seen.has(d.id)) return;
+function receive(d) {
+  if (d.type !== "msg" || !d.id || seen.has(d.id)) return;
   seen.add(d.id);
   last = Math.max(last, d.ts);
   pending.delete(d.id);
-  if (bubbles.has(d.id)) bubbles.get(d.id).remove();   // swap the grey bubble for the confirmed one
-  draw(d, false);
+  const c = addChat(d.room);                                       // a chat someone else started shows up here
+  c.msgs.push(d);
+  if (current === c) {
+    if (bubbles.has(d.id)) bubbles.get(d.id).remove();             // swap the grey bubble for the confirmed one
+    draw(d, false);
+  } else if (d.from !== me) {
+    c.unread++;
+  }
+  renderList();
 }
+
+/* ---------- phone -> server: one HTTP POST per message ---------- */
+
+function send() {
+  if (!current) return;
+  const box = $("text");
+  const text = box.value;                                          // sent exactly as typed
+  if (!text.trim()) return;
+  box.value = ""; grow(box);
+  const msg = {id: newId(), type: "msg", room: current.name, text: text};   // the server sets from and ts
+  pending.set(msg.id, msg);
+  sentAt.set(msg.id, performance.now());
+  draw({id: msg.id, from: me, text: text, ts: Date.now() / 1000}, true);
+  deliver(msg);
+}
+
+// A failed POST is retried with the SAME id; the server ignores ids it already has,
+// so retrying can never create a duplicate.
+function deliver(msg) {
+  const t = token;
+  fetch("/sse/send", {method: "POST",
+                      headers: {"Content-Type": "application/json", "Authorization": "Bearer " + t},
+                      body: JSON.stringify(msg)})
+    .then(r => {
+      if (r.ok || token !== t) return;
+      if (r.status === 401) { logout("Session expired, please sign in again"); return; }
+      if (r.status === 403 || r.status === 400) {                  // will never work: stop retrying
+        pending.delete(msg.id);
+        failed(msg.id, r.status === 403 ? "not sent: you are not a member" : "not sent");
+        return;
+      }
+      throw new Error("HTTP " + r.status);
+    })
+    .catch(() => setTimeout(() => { if (pending.has(msg.id) && token === t) deliver(msg); }, 1000));
+}
+
+function failed(id, why) {
+  const li = bubbles.get(id);
+  if (!li) return;
+  li.classList.add("failed");
+  li.querySelector(".meta").textContent += " · " + why;
+}
+
+/* ---------- chats ---------- */
+
+function addChat(name) {
+  if (!chats[name]) chats[name] = {name: name, msgs: [], unread: 0};
+  return chats[name];
+}
+
+function loadLocalChats() {                // chats created on this phone that have no messages yet
+  try { JSON.parse(localStorage.getItem("sse-rooms:" + me) || "[]").forEach(addChat); } catch (e) {}
+}
+
+function saveLocalChats() {
+  try { localStorage.setItem("sse-rooms:" + me, JSON.stringify(Object.keys(chats))); } catch (e) {}
+}
+
+function newChat() {
+  const input = prompt("Username to chat with.\nFor a group, write several usernames separated by commas.");
+  if (!input) return;
+  const others = [...new Set(input.split(",").map(x => x.trim()).filter(x => x && x !== me))];
+  if (!others.length) return;
+  if (others.some(x => x.length > 20 || x.includes(":"))) { alert("Invalid username"); return; }
+  let room;
+  if (others.length === 1) {
+    room = "dm:" + [me, others[0]].sort().join(":");             // sorted, so both people get the same room
+  } else {
+    let g = prompt("Group name:");
+    if (!g) return;
+    g = g.trim();
+    if (!g || /[:,]/.test(g)) { alert("Group name cannot be empty or contain ':' or ','"); return; }
+    room = "grp:" + g + ":" + [me].concat(others).sort().join(",");
+  }
+  addChat(room);
+  saveLocalChats();
+  openChat(room);
+}
+
+function openChat(name) {
+  const c = chats[name];
+  if (!c) return;
+  current = c;
+  c.unread = 0;
+  $("title").textContent = label(name);
+  $("list").innerHTML = "";
+  bubbles.clear();
+  c.msgs.slice().sort((a, b) => a.ts - b.ts).forEach(d => draw(d, false));
+  pending.forEach(m => { if (m.room === name) draw({id: m.id, from: me, text: m.text, ts: Date.now() / 1000}, true); });
+  setStatus(!!source && source.readyState === EventSource.OPEN);
+  show("chat");
+  $("text").focus();
+}
+
+function showHome() {
+  current = null;
+  renderList();
+  show("home");
+}
+
+/* ---------- drawing ---------- */
 
 function draw(d, isPending) {
   const li = document.createElement("li");
@@ -122,24 +323,71 @@ function draw(d, isPending) {
     li.appendChild(who);
   }
   const txt = document.createElement("div");
-  txt.textContent = d.text;
+  txt.className = "txt"; txt.textContent = d.text;
   li.appendChild(txt);
   const meta = document.createElement("div");
   meta.className = "meta";
-  meta.textContent = new Date(d.ts * 1000).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  meta.textContent = fmt(d.ts);
   if (!isPending && sentAt.has(d.id)) {                 // our own message came back: show the latency
     meta.textContent += " · " + Math.round(performance.now() - sentAt.get(d.id)) + " ms";
     sentAt.delete(d.id);
   }
   li.appendChild(meta);
-  const list = document.getElementById("list");
+  const list = $("list");
   list.appendChild(li);
   list.scrollTop = list.scrollHeight;
   bubbles.set(d.id, li);
 }
 
-function setStatus(online) {
-  document.getElementById("dot").className = online ? "on" : "";
-  document.getElementById("status").textContent = online ? "Online" : "Reconnecting...";
+function renderList() {
+  const ul = $("rooms");
+  ul.innerHTML = "";
+  const all = Object.values(chats);
+  if (!all.length) {
+    const li = document.createElement("li");
+    li.className = "empty"; li.textContent = "No chats yet. Tap + New chat.";
+    ul.appendChild(li);
+    return;
+  }
+  const newest = c => c.msgs.length ? c.msgs[c.msgs.length - 1].ts : 0;
+  all.sort((a, b) => newest(b) - newest(a)).forEach(c => {
+    const li = document.createElement("li");
+    li.onclick = () => openChat(c.name);
+    const box = document.createElement("div");
+    const name = document.createElement("div");
+    name.className = "name"; name.textContent = label(c.name);
+    const prev = document.createElement("div");
+    prev.className = "preview";
+    const lastMsg = c.msgs[c.msgs.length - 1];
+    prev.textContent = lastMsg ? lastMsg.from + ": " + lastMsg.text : "No messages yet";
+    box.appendChild(name); box.appendChild(prev);
+    li.appendChild(box);
+    if (c.unread > 0) {
+      const b = document.createElement("span");
+      b.className = "badge"; b.textContent = c.unread;
+      li.appendChild(b);
+    }
+    ul.appendChild(li);
+  });
 }
+
+function setStatus(online) {
+  $("dot").className = online ? "on" : "";
+  $("status").textContent = online ? "Online" : "Reconnecting...";
+}
+
+function grow(box) {                                   // grow the box with the text, up to 120 px
+  box.style.height = "auto";
+  box.style.height = Math.min(box.scrollHeight, 120) + "px";
+}
+
+/* ---------- keyboard ---------- */
+
+$("text").addEventListener("keydown", e => {
+  if (DESKTOP && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }   // Shift+Enter = new line
+});
+$("text").addEventListener("input", e => grow(e.target));
+$("p").addEventListener("keydown", e => { if (e.key === "Enter") auth("login"); });
 </script>
+</body>
+</html>
