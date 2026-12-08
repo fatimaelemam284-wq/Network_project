@@ -62,14 +62,15 @@ def snapshot():
         rates[protocol]["msgs_" + direction] += 1 / WINDOW
         rates[protocol]["bytes_" + direction] += nbytes / WINDOW
 
-    ws_rooms = {room: len(socks) for room, socks in ws_clients.items() if socks}
+    ws_all = {room: len(socks) for room, socks in ws_clients.items() if socks}
+    ws_rooms = {room: n for room, n in ws_all.items() if not room.startswith("home:")}   # chats only    
     sse_count, sse_rooms, sse_users = sse_info()
     ws_users = {name for users in ws_online.values() for name in users}
     stored = db.con.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
     return {
         "uptime_s": int(now - START),
         "users_online": {"total": len(ws_users | sse_users), "ws": len(ws_users), "sse": len(sse_users)},
-        "connections": {"ws": sum(ws_rooms.values()), "sse": sse_count},
+        "connections": {"ws": sum(ws_all.values()), "sse": sse_count},
         "rooms": {"ws": ws_rooms, "sse": sse_rooms},
         "totals": totals,
         "rates_per_s": {p: {k: round(v, 1) for k, v in r.items()} for p, r in rates.items()},

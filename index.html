@@ -51,7 +51,7 @@
 
 <div id="login">
   <h2>Chat</h2>
-  <input id="u" placeholder="Username" autocomplete="username">
+  <input id="u" placeholder="Username" autocomplete="username" autocapitalize="none">
   <input id="p" type="password" placeholder="Password" autocomplete="current-password">
   <button onclick="auth('login')">Sign in</button>
   <button onclick="auth('register')">Create account</button>
@@ -86,7 +86,8 @@ let me = null;             // username (from the server's login reply)
 let token = null;          // login token: the server takes our identity ONLY from this
 let chats = {};            // room name -> chat object
 let current = null;        // the chat that is open on screen
-
+let home = null;           // socket that stays open while logged in: "phone is online" + new-chat notices 
+const DESKTOP = window.matchMedia("(pointer: fine)").matches;   // on a phone, Enter = new line
 /* ---------- helpers ---------- */
 
 function newId() {
@@ -151,6 +152,9 @@ async function auth(kind) {
 async function enterHome() {
   $("who2").textContent = me;
   show("home");
+  home = {name: "home:" + me, msgs: [], seen: new Set(), last: 0, unread: 0,
+        ws: null, pending: new Map(), stop: false, reason: ""};
+  connect(home);
   let names = [];
   try {                                                         // chat list from the server (works on any phone)
     const r = await fetch("/rooms?token=" + encodeURIComponent(token));
@@ -164,12 +168,24 @@ async function enterHome() {
   renderList();
 }
 
+// Chats started by others while we were offline
+async function syncRooms() {
+  const t = token;
+  try {
+    const r = await fetch("/rooms?token=" + encodeURIComponent(t));
+    if (!r.ok) return;
+    const names = (await r.json()).rooms || [];
+    if (token === t) names.forEach(n => addChat(n));
+  } catch (e) {}
+}
+
 function logout(msg) {
-  Object.values(chats).forEach(c => {
+  [home, ...Object.values(chats)].filter(Boolean).forEach(c => {
     c.stop = true;
     if (c.ws) try { c.ws.close(); } catch (e) {}
   });
-  chats = {}; current = null; me = null; token = null;
+  chats = {}; current = null; home = null; me = null; token = null;
+
   $("l").innerHTML = "";
   $("rooms").innerHTML = "";
   $("err").textContent = typeof msg === "string" ? msg : "";
@@ -258,19 +274,24 @@ function connect(c) {
   const ws = new WebSocket(proto + location.host + "/chat?room=" + encodeURIComponent(c.name) +
                            "&since=" + c.last + "&token=" + encodeURIComponent(token));
   c.ws = ws;
+  c.heard=Date.now();
 
   ws.onopen = () => {
     if (c.ws !== ws) return;
+    c.heard=Date.now();
+    if (c===home) syncRooms();   
     if (current === c) setStatus(true);
     c.pending.forEach(msg => ws.send(JSON.stringify(msg)));     // re-send anything not confirmed yet
   };
 
   ws.onmessage = e => {
     if (c.ws !== ws) return;
+    c.heard=Date.now();
     let d;
     try { d = JSON.parse(e.data); } catch (err) { return; }
     if (d.type === "error") { c.reason = d.reason || ""; return; }   // "Login required" / "Not a member"
-    if (d.type !== "msg" || !d.id) return;                            // ignore "joined" and anything else
+    if (d.type === "room") { addChat(d.room); return; }            // only arrives on the home socket
+    if (d.type !== "msg" || !d.id) return;                          // ignore "joined", "pong"
     if (c.seen.has(d.id)) return;
     c.seen.add(d.id);
     c.last = Math.max(c.last, d.ts);
@@ -305,16 +326,41 @@ function connect(c) {
       if (current === c) setStatus(false, "Opened on another device");
       return;
     }
-    setTimeout(() => { if (chats[c.name] === c && !c.stop) connect(c); }, 1000);
+    setTimeout(() => { if (c.ws === ws && isOpenChat(c)) connect(c); }, 1000);
   };
 }
+
+/* ---------- dead connections ---------- */
+
+// After airplane mode a socket can look open for a long time although nothing gets through.
+// So we ping every 4 s and open a new socket after 12 s of silence.
+function isOpenChat(c) { return !c.stop && (c === home || chats[c.name] === c); }
+
+function reconnect(c) {
+  const old = c.ws;
+  c.ws = null;                          // the old socket's events are now ignored
+  if (old) old.close();
+  if (current === c) setStatus(false);
+  connect(c);
+}
+
+function allSockets() { return [home, ...Object.values(chats)].filter(c => c && isOpenChat(c)); }
+
+setInterval(() => {
+  allSockets().forEach(c => {
+    if (Date.now() - c.heard > 12000) reconnect(c);
+    else if (c.ws && c.ws.readyState === 1) c.ws.send(JSON.stringify({type: "ping"}));
+  });
+}, 4000);
+
+window.addEventListener("online", () => allSockets().forEach(reconnect));   // network is back
 
 /* ---------- sending ---------- */
 
 function s() {
   if (!current) return;
   const box = $("m");
-  const text = box.value.replace(/\s+$/, "");          // keep inner line breaks, trim the end
+  const text = box.value;          // sent exactly as typed
   if (!text.trim()) return;
   box.value = "";
   box.style.height = "auto";
@@ -381,7 +427,7 @@ function renderList() {
 /* ---------- keyboard ---------- */
 
 $("m").addEventListener("keydown", e => {
-  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); s(); }   // Enter sends, Shift+Enter = new line
+if (DESKTOP && e.key === "Enter" && !e.shiftKey) { e.preventDefault(); s(); }   // Shift+Enter = new line
 });
 $("m").addEventListener("input", e => {                                 // grow the box with the text
   e.target.style.height = "auto";

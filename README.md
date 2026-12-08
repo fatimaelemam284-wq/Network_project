@@ -41,7 +41,7 @@ message history across devices, and group chat.
 **Group chat:** the `room` field separates chats. The server keeps a list of connections per room and broadcasts only within that room.
 ## Server: login, usernames and disconnects (Part A)
 - Network/Link: the server listens on 0.0.0.0:3000, so phones on the same Wi-Fi reach the laptop by its IP.
-- Transport: one WebSocket (TCP) connection per phone; many clients are handled at once.
+- Transport: one WebSocket (TCP) connection per chat, plus one `home:<username>` connection per logged-in phone; many clients are handled at once.
 - Transport: the server pings every 5 s and drops a connection that does not answer within 5 s (`--ws-ping-interval 5 --ws-ping-timeout 5`), so a cut-off phone disappears from the connection count within about 10 s.
 - Application: JSON messages over WebSocket with `type, id, from, room, text, ts`.
 - Login: `POST /login` (JSON body, never the URL) returns a random token. `/chat` takes the username from the token, so a client cannot impersonate someone else. A bad token gets close code 4003.
@@ -49,6 +49,9 @@ message history across devices, and group chat.
 - Reconnect: the same user reconnecting replaces the old connection, so a dropped phone can rejoin immediately.
 - Validation: messages whose `text` is not a string are ignored; the server sets `from`, `ts`, `room` and `type`.
 - History across devices: `GET /rooms?token=...` lists the user's chats, so a new phone sees them after login.
+- New chats: after saving a message, the server sends `{"type": "room"}` to each member's `home:` connection, so a chat started by someone else appears without a reload.
+- Dead connections (phone side): the page sends `{"type": "ping"}` every 4 s, the server answers `{"type": "pong"}`, and after 12 s of silence the page opens a new connection.
+- Reconnect without gaps: the server replays from the database until nothing new is left, then adds the socket to the live list.
 - Disconnects: a `finally` block removes only the leaving socket; other clients keep working.
 - No duplicates: ids are checked in `db.save` (INSERT OR IGNORE); only new messages are broadcast.
 
@@ -75,7 +78,7 @@ message history across devices, and group chat.
 
 **Server stats** (`stats.py`, `/stats` as JSON, `/stats/page` dashboard refreshing every second)
 - Users online: logged-in users with at least one open connection, one per phone. This is the number to watch when a phone joins or drops; it falls by 1 within about 10 s when a WebSocket phone is cut off.
-- Open connections per protocol and per room, read from the server's own socket lists. The phone page opens one WebSocket per chat, so one phone can hold several; the SSE page opens one stream per phone.
+- Open connections per protocol and per room, read from the server's own socket lists. The phone page opens one WebSocket per chat plus one `home:` socket, so one phone holds several; the SSE page opens one stream per phone.
 - Messages and bytes in/out per protocol, plus rates over the last 10 s. "Out" includes missed messages replayed after a reconnect. Bytes are the message text only, not HTTP or WebSocket headers.
 - Number of messages stored in the database.
 
