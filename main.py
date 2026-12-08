@@ -45,12 +45,12 @@ def rooms(token: str = ""):
 
 
 def can_join(user, room):
-    """dm:alice:bob is only for alice and bob. grp: rooms are for members
-    (people who already have messages there) or a brand-new room."""
-    if room.startswith("dm:"):
-        return user in room.split(":")[1:]
-    if room.startswith("grp:"):
-        return room in db.rooms_for(user) or not db.history(room, 0)
+    """dm: and grp: rooms are only for the users named in the room.
+    home:alice is alice's own notification channel."""
+    if room.startswith(("dm:", "grp:")):
+        return user in sse.members(room)
+    if room.startswith("home:"):
+        return room == "home:" + user
     return True
 
 
@@ -72,6 +72,14 @@ async def broadcast(room, m):
             stats.record("ws", "out", len(text.encode()))
         except Exception:
             remove_client(room, c)
+    # tell each member's home socket about the room, so a chat someone else started appears by itself
+    note = json.dumps({"type": "room", "room": room})
+    for user in sse.members(room):
+        for c in list(clients.get("home:" + user, [])):
+            try:
+                await c.send_text(note)
+            except Exception:
+                remove_client("home:" + user, c)
     sse.publish(m)                               # D: also deliver to HTTP + SSE phones
 
 
@@ -104,10 +112,16 @@ async def chat(ws: WebSocket, room: str = "general", since: int = 0,
 
     await ws.send_text(json.dumps({"type": "joined"}))
 
-    for m in db.history(room, since):            # missed messages
-        text = json.dumps(m)
-        await ws.send_text(text)
-        stats.record("ws", "out", len(text.encode()))
+# Missed messages. Others can send while we are replaying, so ask the database again until
+    # nothing new is left. There is no await between that last query and joining the list below,
+    # so no message can fall in the gap.
+    sent = set()
+    while missed := [m for m in db.history(room, since) if m["id"] not in sent]:
+        for m in missed:
+            text = json.dumps(m)
+            await ws.send_text(text)
+            sent.add(m["id"])
+            stats.record("ws", "out", len(text.encode()))
     clients.setdefault(room, []).append(ws)
     online.setdefault(room, {})[user] = ws
 
@@ -115,13 +129,17 @@ async def chat(ws: WebSocket, room: str = "general", since: int = 0,
         while True:
             try:
                 raw = await ws.receive_text()
-                stats.record("ws", "in", len(raw.encode()))
                 m = json.loads(raw)
             except json.JSONDecodeError:
                 continue
+            if isinstance(m, dict) and m.get("type") == "ping":
+                await ws.send_text(json.dumps({"type": "pong"}))   # heartbeat, not a chat message
+                continue
+            stats.record("ws", "in", len(raw.encode()))
             if not isinstance(m, dict) or not isinstance(m.get("text"), str):
                 continue                         # text must be a string
-            m["id"] = m.get("id") or str(uuid.uuid4())
+            m["id"] = str(m.get("id") or uuid.uuid4())
+
             m["ts"] = int(time.time())
             m["room"] = room
             m["from"] = user                     # server sets the sender, no impersonation
