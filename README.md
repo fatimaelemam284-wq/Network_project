@@ -11,17 +11,22 @@ message history across devices, and group chat.
 
 ## How to run
 1. `python -m pip install -r requirements.txt`
-2. `python -m uvicorn main:app --host 0.0.0.0 --port 3000 --ws-ping-interval 5 --ws-ping-timeout 5`
+2. `python -m uvicorn main:app --app-dir server --host 0.0.0.0 --port 3000 --ws-ping-interval 5 --ws-ping-timeout 5`
 3. On a phone on the same Wi-Fi, open `http://<laptop IP>:3000` (the server prints the address).
    Other pages: `/sse` (HTTP + SSE), `/stats/page` (live dashboard).
 
 ## Folder layout
-- `main.py`: WebSocket server, login, rooms
-- `db.py`: SQLite storage (users, messages)
-- `sse.py`, `sse.html`: second protocol (HTTP + SSE)
-- `stats.py`, `stats.html`: live server statistics
-- `index.html`: phone chat page
-- `perf_test.py`: performance tests
+- `server/`: everything that runs on the laptop
+  - `main.py`: WebSocket server, login, rooms
+  - `db.py`: SQLite storage (users, messages); creates `server/chat.db`
+  - `sse.py`: second protocol (HTTP + SSE)
+  - `stats.py`: live server statistics
+- `client/`: pages served to the phones
+  - `index.html`: phone chat page (WebSocket)
+  - `sse.html`: phone chat page (HTTP + SSE)
+  - `stats.html`: statistics dashboard
+- `tests/perf_test.py`: performance tests (`python tests/perf_test.py`)
+- `docs/Design Document.pdf`: design document
 - `requirements.txt`: dependencies
 
 ## Database and Reliability (Member C)
@@ -56,7 +61,7 @@ message history across devices, and group chat.
 - No duplicates: ids are checked in `db.save` (INSERT OR IGNORE); only new messages are broadcast.
 
 ## Second protocol, stats and performance (Part D)
-**Run:** install once with `python -m pip install -r requirements.txt`, then start `python -m uvicorn main:app --host 0.0.0.0 --port 3000 --ws-ping-interval 5 --ws-ping-timeout 5`. The server prints the laptop's Wi-Fi address for phones: `http://<laptop IP>:3000` (WebSocket), `/sse` (HTTP + SSE) and `/stats/page` (dashboard). It warns if `--host 0.0.0.0` is missing, because then phones can't connect.
+**Run:** install once with `python -m pip install -r requirements.txt`, then start 2. `python -m uvicorn main:app --app-dir server --host 0.0.0.0 --port 3000 --ws-ping-interval 5 --ws-ping-timeout 5`. The server prints the laptop's Wi-Fi address for phones: `http://<laptop IP>:3000` (WebSocket), `/sse` (HTTP + SSE) and `/stats/page` (dashboard). It warns if `--host 0.0.0.0` is missing, because then phones can't connect.
 
 **Protocol 2: HTTP + Server-Sent Events** (`sse.py`, page `sse.html`: the whole chat with login, DMs and groups)
 - Login: the same `POST /login` token as the WebSocket side. The sender (`from`) is taken from the token, never from the message, and only members can read or post in a `dm:` or `grp:` room (`can_join` in `main.py`).
@@ -83,7 +88,7 @@ message history across devices, and group chat.
 - Number of messages stored in the database.
 
 **Performance tests** (`perf_test.py`, run while the server is up)
-- `python perf_test.py` (same laptop) or `python perf_test.py --host <server IP>` (another laptop on the Wi-Fi).
+- `python tests/perf_test.py` (same laptop) or `python tests/perf_test.py --host <server IP>` (another laptop on the Wi-Fi).
 - Test 1, latency per protocol: N messages sent one at a time; time until each comes back through the server, WebSocket vs SSE.
 - Test 2, scalability: 1/5/10/25/50 WebSocket clients in one room; time until every client gets every message. `received x/y` also checks for loss.
 - Network conditions: run test 1 near the router and far from it. The SSE page also shows the delivery time under each of your own messages, so phones can be measured too.

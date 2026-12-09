@@ -26,7 +26,7 @@ from fastapi.responses import HTMLResponse
 
 import db
 
-PAGE = Path(__file__).with_name("stats.html")
+PAGE = Path(__file__).parent.parent / "client" / "stats.html"
 WINDOW = 10                 # seconds used to compute the rates
 START = time.time()
 PROTOCOLS = ("ws", "sse")

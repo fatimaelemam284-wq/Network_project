@@ -21,7 +21,7 @@ class Creds(BaseModel):                          # username + password come in t
 
 @app.get("/")
 def home():
-    return HTMLResponse((BASE / "index.html").read_text(encoding="utf-8"))
+    return HTMLResponse((BASE.parent /"client" / "index.html").read_text(encoding="utf-8"))
 
 @app.post("/register")
 def register(c: Creds):

@@ -2,8 +2,8 @@
 perf_test.py (Person D): performance tests for the report.
 
 Start the server first, then run this from any laptop on the same Wi-Fi:
-    python perf_test.py                        # server on this laptop
-    python perf_test.py --host 192.168.1.20    # server on another laptop
+    python tests/perf_test.py                        # server on this laptop
+    python tests/perf_test.py --host 192.168.1.20    # server on another laptop
 
 What it measures:
   1. Latency per protocol: sends N messages one at a time and times how long each

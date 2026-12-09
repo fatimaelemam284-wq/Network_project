@@ -35,7 +35,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 import db
 import stats
 
-PAGE = Path(__file__).with_name("sse.html")
+PAGE = Path(__file__).parent.parent / "client" / "sse.html"
 KEEPALIVE = 5         # seconds of silence before a ping event. It keeps idle streams open, and the
                       # page reconnects when it hears nothing for 12 s (a dead stream after airplane mode)
 streams = {}          # one entry per open stream: asyncio.Queue -> (username, room, or None = all my chats)
