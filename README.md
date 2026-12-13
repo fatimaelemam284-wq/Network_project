@@ -61,11 +61,11 @@ message history across devices, and group chat.
 - No duplicates: ids are checked in `db.save` (INSERT OR IGNORE); only new messages are broadcast.
 
 ## Second protocol, stats and performance (Part D)
-**Run:** install once with `python -m pip install -r requirements.txt`, then start 2. `python -m uvicorn main:app --app-dir server --host 0.0.0.0 --port 3000 --ws-ping-interval 5 --ws-ping-timeout 5`. The server prints the laptop's Wi-Fi address for phones: `http://<laptop IP>:3000` (WebSocket), `/sse` (HTTP + SSE) and `/stats/page` (dashboard). It warns if `--host 0.0.0.0` is missing, because then phones can't connect.
+**Run:** install once with `python -m pip install -r requirements.txt`, then start the server from the project folder: `python -m uvicorn main:app --app-dir server --host 0.0.0.0 --port 3000 --ws-ping-interval 5 --ws-ping-timeout 5`. The server prints the laptop's Wi-Fi address for phones: `http://<laptop IP>:3000` (WebSocket), `/sse` (HTTP + SSE) and `/stats/page` (dashboard). It warns if `--host 0.0.0.0` is missing, because then phones can't connect.
 
-**Protocol 2: HTTP + Server-Sent Events** (`sse.py`, page `sse.html`: the whole chat with login, DMs and groups)
+**Protocol 2: HTTP + Server-Sent Events** (`server/sse.py`, page `client/sse.html`: the whole chat with login, DMs and groups)
 - Login: the same `POST /login` token as the WebSocket side. The sender (`from`) is taken from the token, never from the message, and only members can read or post in a `dm:` or `grp:` room (`can_join` in `main.py`).
-- Phone to server: `POST /sse/send`, one HTTP request per message. Header `Authorization: Bearer <token>`, body `{"id", "type": "msg", "room", "text"}`. Answers: `200 {"ok": true}`, `401` not logged in, `403` not a member, `400` bad message.
+- Phone to server: `POST /sse/send`, one HTTP request per message. Header `Authorization: Bearer <token>`, body `{"id", "type": "msg", "room", "text"}`. Answers: `200 {"ok": true, "id"}`, `401` not logged in, `403` not a member, `400` bad message.
 - Server to phone: `GET /sse/stream?token=...&since=<ts>` is one HTTP response that never ends. Each message is written as an event: `id: <ts>` then `data: <json>` then a blank line. One stream per phone carries all of the user's chats, including chats other people start later. (`room=...` follows a single room instead; the performance tests use it.) `EventSource` cannot send headers, so the token goes in the URL, like `/chat`.
 - Refused stream (bad token or not a member): one `event: refused` with the reason, then the response ends and the page stops retrying, like close code 4003 on the WebSocket side.
 - Same message format, database and rooms as WebSocket, so WebSocket and SSE phones chat together. `main.broadcast()` is the single fan-out: it sends to WebSocket clients and calls `sse.publish()`.
@@ -81,15 +81,15 @@ message history across devices, and group chat.
 - HTTP + SSE: two one-way channels. Every send is a full HTTP request with its own headers. Receiving is server push over a normal HTTP response, with reconnect and resume built into the browser.
 - Dead-peer detection: WebSocket has ping/pong frames in both directions. SSE has no channel from phone to server, so only the phone can check the stream (the ping events).
 
-**Server stats** (`stats.py`, `/stats` as JSON, `/stats/page` dashboard refreshing every second)
+**Server stats** (`server/stats.py`, page `client/stats.html`, `/stats` as JSON, `/stats/page` dashboard refreshing every second)
 - Users online: logged-in users with at least one open connection, one per phone. This is the number to watch when a phone joins or drops; it falls by 1 within about 10 s when a WebSocket phone is cut off.
 - Open connections per protocol and per room, read from the server's own socket lists. The phone page opens one WebSocket per chat plus one `home:` socket, so one phone holds several; the SSE page opens one stream per phone.
 - Messages and bytes in/out per protocol, plus rates over the last 10 s. "Out" includes missed messages replayed after a reconnect. Bytes are the message text only, not HTTP or WebSocket headers.
 - Number of messages stored in the database.
 
-**Performance tests** (`perf_test.py`, run while the server is up)
+**Performance tests** (`tests/perf_test.py`, run while the server is up)
 - `python tests/perf_test.py` (same laptop) or `python tests/perf_test.py --host <server IP>` (another laptop on the Wi-Fi).
 - Test 1, latency per protocol: N messages sent one at a time; time until each comes back through the server, WebSocket vs SSE.
 - Test 2, scalability: 1/5/10/25/50 WebSocket clients in one room; time until every client gets every message. `received x/y` also checks for loss.
 - Network conditions: run test 1 near the router and far from it. The SSE page also shows the delivery time under each of your own messages, so phones can be measured too.
-- Test messages go to rooms named `perf-...`; delete `chat.db` before the demo for a clean history.
+- Test messages go to rooms named `perf-...`; stop the server and delete `server/chat.db` before the demo for a clean history.
